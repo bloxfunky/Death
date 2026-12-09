@@ -1,0 +1,3344 @@
+--[[
+	DEATH EFFECTS + MENU
+	LocalScript  ->  put it in  StarterPlayer > StarterPlayerScripts
+
+	* Plays a (client-side only) death effect / finisher on EVERY Humanoid model in
+	  Workspace: players, NPCs, dummies - the ones that already exist AND the ones added later.
+	* Works with R6 and R15 (effects never depend on limb names, they work on "ctx.Parts").
+	* Menu window: drag it (UIDragDetector), resize it (bottom-right grip), minimize ( - ) or hide ( x ).
+	  When hidden, press the toggle key (CONFIG.ToggleKey) or click the small FX button.
+	* The effects are shown as a grid of bright tiles. Hover a tile and a preview rig walks,
+	  then dies with that effect (particles and lights don't render inside ViewportFrames,
+	  everything else does). Click a tile to select it.
+	* Menu options:
+	    - Click a tile                   -> that effect is used for every death
+	    - "Random" tile                  -> a different random effect on every death
+	    - "Don't play on my own character" checkbox -> your own character dies normally
+	    - "Preview in the world" button  -> plays the selected effect on a copy of you
+
+	HOW TO ADD YOUR OWN EFFECT: scroll to the section
+	"YOUR DEATH EFFECTS GO HERE" and copy the template. It's one function call.
+	New effects automatically get a tile and a hover preview.
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Debris = game:GetService("Debris")
+local Workspace = game:GetService("Workspace")
+
+local LocalPlayer = Players.LocalPlayer
+
+----------------------------------------------------------------------
+-- CONFIG
+----------------------------------------------------------------------
+local CONFIG = {
+	WindowTitle = "DEATH EFFECTS",
+	StartVisible = true,                    -- show the menu when the game starts
+	ToggleKey = Enum.KeyCode.K,             -- show / hide the menu
+	DefaultSelection = "Random",            -- "Random" or the exact name of an effect
+	SkipLocalPlayer = false,                -- true = your own character never gets an effect
+	MaxActiveEffects = 12,                  -- safety cap when many things die at once
+	DefaultLifetime = 8,                    -- seconds until an effect's objects are cleaned up
+	EffectsFolderName = "_LocalDeathEffects",
+	WindowSize = Vector2.new(372, 450),
+	MinWindowSize = Vector2.new(250, 250),
+	TileMinWidth = 96,                      -- tiles get wider to fill the row, never narrower than this
+	PreviewWalkTime = 1.6,                  -- seconds the preview rig walks before dying
+}
+
+----------------------------------------------------------------------
+-- STATE
+----------------------------------------------------------------------
+local RANDOM_ID = "__random__"
+local State = {
+	Selected = (CONFIG.DefaultSelection == "Random") and RANDOM_ID or CONFIG.DefaultSelection,
+	SkipLocalPlayer = CONFIG.SkipLocalPlayer,
+}
+
+local rng = Random.new()
+
+do
+	local old = Workspace:FindFirstChild(CONFIG.EffectsFolderName)
+	if old then old:Destroy() end
+end
+local EffectsFolder = Instance.new("Folder")
+EffectsFolder.Name = CONFIG.EffectsFolderName
+EffectsFolder.Parent = Workspace
+
+----------------------------------------------------------------------
+-- UTILITIES  (helpers you can use inside your effects)
+----------------------------------------------------------------------
+local Util = {}
+
+function Util.Rand(a, b) return rng:NextNumber(a, b) end
+function Util.RandInt(a, b) return rng:NextInteger(a, b) end
+function Util.RandomDirection() return rng:NextUnitVector() end
+
+function Util.RandomHorizontal()
+	local a = rng:NextNumber(0, math.pi * 2)
+	return Vector3.new(math.cos(a), 0, math.sin(a))
+end
+
+function Util.Tween(inst, duration, props, style, direction)
+	local tween = TweenService:Create(inst, TweenInfo.new(
+		duration,
+		style or Enum.EasingStyle.Quad,
+		direction or Enum.EasingDirection.Out
+	), props)
+	tween:Play()
+	return tween
+end
+
+-- Creates an anchored, non-colliding Part with the given properties.
+function Util.NewPart(parent, props)
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanTouch = false
+	p.CanQuery = false
+	p.CastShadow = false
+	p.TopSurface = Enum.SurfaceType.Smooth
+	p.BottomSurface = Enum.SurfaceType.Smooth
+	p.Material = Enum.Material.SmoothPlastic
+	p.Size = Vector3.new(1, 1, 1)
+	for k, v in pairs(props or {}) do
+		p[k] = v
+	end
+	p.Parent = parent
+	return p
+end
+
+-- Moves many anchored parts at once (works in Workspace and inside ViewportFrames).
+function Util.Move(parts, cfs)
+	if #parts == 0 then return end
+	if parts[1]:IsDescendantOf(Workspace) then
+		local ok = pcall(Workspace.BulkMoveTo, Workspace, parts, cfs, Enum.BulkMoveMode.FireCFrameChanged)
+		if ok then return end
+	end
+	for i, p in ipairs(parts) do
+		p.CFrame = cfs[i]
+	end
+end
+
+function Util.GetRoot(model)
+	return model:FindFirstChild("HumanoidRootPart")
+		or model.PrimaryPart
+		or model:FindFirstChildWhichIsA("BasePart", true)
+end
+
+function Util.GetRigType(model)
+	local hum = model:FindFirstChildOfClass("Humanoid")
+	if hum and hum.RigType == Enum.HumanoidRigType.R15 then
+		return "R15"
+	end
+	return "R6"
+end
+
+function Util.GetBounds(model)
+	local ok, cf, size = pcall(function()
+		return model:GetBoundingBox()
+	end)
+	if ok and cf then
+		return cf, size
+	end
+	local root = Util.GetRoot(model)
+	return root and root.CFrame or CFrame.new(), Vector3.new(2, 5, 1)
+end
+
+-- Raycasts down from a position, returns the hit position (or nil).
+function Util.GetGround(origin, ignoreList, maxDistance)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = ignoreList or {}
+	local result = Workspace:Raycast(origin, Vector3.new(0, -(maxDistance or 40), 0), params)
+	return result and result.Position or nil
+end
+
+function Util.PointInPart(part)
+	local s = part.Size
+	local offset = Vector3.new(
+		rng:NextNumber(-0.5, 0.5) * s.X,
+		rng:NextNumber(-0.5, 0.5) * s.Y,
+		rng:NextNumber(-0.5, 0.5) * s.Z
+	)
+	return part.CFrame:PointToWorldSpace(offset)
+end
+
+-- Instantly makes a part (and its decals) invisible.
+function Util.Hide(part)
+	part.Transparency = 1
+	for _, d in ipairs(part:GetChildren()) do
+		if d:IsA("Decal") or d:IsA("Texture") then
+			d.Transparency = 1
+		end
+	end
+end
+
+function Util.FadeOut(part, duration, style, direction)
+	Util.Tween(part, duration, { Transparency = 1 }, style, direction)
+	for _, d in ipairs(part:GetChildren()) do
+		if d:IsA("Decal") or d:IsA("Texture") then
+			Util.Tween(d, duration, { Transparency = 1 }, style, direction)
+		end
+	end
+end
+
+-- Removes clothing / textures from the copied body so recolors look clean.
+function Util.StripTextures(model, removeDecals)
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("Clothing") or d:IsA("ShirtGraphic") or d:IsA("SurfaceAppearance") then
+			d:Destroy()
+		elseif d:IsA("MeshPart") then
+			d.TextureID = ""
+		elseif d:IsA("SpecialMesh") then
+			d.TextureId = ""
+		elseif removeDecals and (d:IsA("Decal") or d:IsA("Texture")) then
+			d:Destroy()
+		end
+	end
+end
+
+-- Changes color / material (/ transparency) of a list of parts, optionally with a tween.
+function Util.Recolor(parts, color, material, duration, transparency)
+	for _, p in ipairs(parts) do
+		if material then p.Material = material end
+		local goal = { Color = color }
+		if transparency then goal.Transparency = transparency end
+		if duration and duration > 0 then
+			Util.Tween(p, duration, goal)
+		else
+			for k, v in pairs(goal) do p[k] = v end
+		end
+	end
+end
+
+-- Particles
+function Util.Emitter(parent, props)
+	local e = Instance.new("ParticleEmitter")
+	for k, v in pairs(props or {}) do
+		e[k] = v
+	end
+	e.Parent = parent
+	return e
+end
+
+function Util.Emit(parent, count, props)
+	local copy = table.clone(props or {})
+	copy.Enabled = false
+	copy.Rate = 0
+	local e = Util.Emitter(parent, copy)
+	e:Emit(count)
+	return e
+end
+
+function Util.SmokeProps(color, maxSize)
+	return {
+		Texture = "rbxasset://textures/particles/smoke_main.dds",
+		Color = ColorSequence.new(color or Color3.fromRGB(80, 80, 80)),
+		Size = NumberSequence.new((maxSize or 6) * 0.4, maxSize or 6),
+		Transparency = NumberSequence.new(0.35, 1),
+		Lifetime = NumberRange.new(1.2, 2.2),
+		Speed = NumberRange.new(4, 10),
+		SpreadAngle = Vector2.new(180, 180),
+		Acceleration = Vector3.new(0, 4, 0),
+	}
+end
+
+function Util.SparkProps(color, size)
+	return {
+		Color = ColorSequence.new(color or Color3.new(1, 1, 1)),
+		Size = NumberSequence.new(size or 0.5, 0),
+		Lifetime = NumberRange.new(0.5, 1.2),
+		Speed = NumberRange.new(8, 22),
+		SpreadAngle = Vector2.new(180, 180),
+		LightEmission = 1,
+	}
+end
+
+-- A short light flash.
+function Util.Flash(parent, position, color, brightness, range, duration)
+	duration = duration or 0.5
+	local p = Util.NewPart(parent, { Transparency = 1, CFrame = CFrame.new(position) })
+	local light = Instance.new("PointLight")
+	light.Color = color
+	light.Brightness = brightness or 6
+	light.Range = range or 18
+	light.Parent = p
+	Util.Tween(light, duration, { Brightness = 0, Range = 0 })
+	Debris:AddItem(p, duration + 0.2)
+	return p
+end
+
+-- A flat ring that expands along the ground.
+function Util.Shockwave(parent, position, color, maxDiameter, duration)
+	local ring = Util.NewPart(parent, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.3, 1, 1),
+		CFrame = CFrame.new(position) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = color,
+		Material = Enum.Material.Neon,
+		Transparency = 0.25,
+	})
+	Util.Tween(ring, duration or 0.5, {
+		Size = Vector3.new(0.3, maxDiameter, maxDiameter),
+		Transparency = 1,
+	})
+	return ring
+end
+
+-- A jagged lightning bolt made of neon parts. Returns the list of parts.
+function Util.Lightning(parent, from, to, color, thickness, segments)
+	segments = segments or 10
+	local dir = to - from
+	local points = { from }
+	for i = 1, segments - 1 do
+		local base = from + dir * (i / segments)
+		table.insert(points, base + Vector3.new(Util.Rand(-1, 1), 0, Util.Rand(-1, 1)) * 3)
+	end
+	table.insert(points, to)
+
+	local bolts = {}
+	for i = 1, #points - 1 do
+		local a, b = points[i], points[i + 1]
+		local len = (b - a).Magnitude
+		if len > 0.01 then
+			table.insert(bolts, Util.NewPart(parent, {
+				Size = Vector3.new(thickness or 0.6, thickness or 0.6, len),
+				CFrame = CFrame.lookAt(a, b, Vector3.new(1, 0, 0)) * CFrame.new(0, 0, -len / 2),
+				Color = color,
+				Material = Enum.Material.Neon,
+			}))
+		end
+	end
+	return bolts
+end
+
+-- Shakes a list of anchored parts for a moment, then puts them back.
+function Util.Shake(parts, duration, intensity)
+	local base = {}
+	for i, p in ipairs(parts) do base[i] = p.CFrame end
+	local start = os.clock()
+	local conn
+	conn = RunService.Heartbeat:Connect(function()
+		local done = (os.clock() - start) >= duration
+		for i, p in ipairs(parts) do
+			if p.Parent then
+				if done then
+					p.CFrame = base[i]
+				else
+					p.CFrame = base[i] + Vector3.new(
+						Util.Rand(-1, 1), Util.Rand(-1, 1), Util.Rand(-1, 1)
+					) * intensity
+				end
+			end
+		end
+		if done then conn:Disconnect() end
+	end)
+end
+
+-- Creates small shards inside a part, each with an outward velocity (use with Util.Ballistic).
+-- opts: Color (Color3 or function), Material, Transparency, MinSize, MaxSize,
+--       MinSpeed, MaxSpeed, MinUp, MaxUp, Origin
+function Util.MakeShards(parent, part, count, opts)
+	opts = opts or {}
+	local items = {}
+	local origin = opts.Origin or part.Position
+	for _ = 1, count do
+		local s = Util.Rand(opts.MinSize or 0.3, opts.MaxSize or 0.8)
+		local color = opts.Color or part.Color
+		if type(color) == "function" then color = color() end
+		local shard = Util.NewPart(parent, {
+			Size = Vector3.new(s, s * Util.Rand(0.4, 1), s * Util.Rand(0.5, 1.2)),
+			CFrame = CFrame.new(Util.PointInPart(part))
+				* CFrame.Angles(Util.Rand(0, 6.28), Util.Rand(0, 6.28), Util.Rand(0, 6.28)),
+			Color = color,
+			Material = opts.Material or part.Material,
+			Transparency = opts.Transparency or 0,
+		})
+		local dir = shard.Position - origin
+		dir = (dir.Magnitude > 0.1) and dir.Unit or Util.RandomDirection()
+		table.insert(items, {
+			Part = shard,
+			Velocity = dir * Util.Rand(opts.MinSpeed or 15, opts.MaxSpeed or 40)
+				+ Vector3.new(0, Util.Rand(opts.MinUp or 10, opts.MaxUp or 30), 0),
+			Spin = Util.RandomDirection() * Util.Rand(5, 20),
+		})
+	end
+	return items
+end
+
+-- Lightweight fake physics (gravity + bouncing on a flat ground plane) for anchored parts.
+-- items = { {Part = part, Velocity = Vector3, Spin = Vector3 (optional), Radius = number (optional)}, ... }
+-- opts  = { GroundY, Gravity (negative = floats up), Drag, Bounce, Duration, FadeAfter, FadeTime }
+function Util.Ballistic(items, opts)
+	opts = opts or {}
+	local gravity = opts.Gravity or 90
+	local drag = opts.Drag or 0
+	local bounce = opts.Bounce or 0.35
+	local groundY = opts.GroundY or -math.huge
+	local duration = opts.Duration or 4
+	local fadeAfter = opts.FadeAfter or (duration - 1)
+	local fadeTime = opts.FadeTime or 1
+
+	local start = os.clock()
+	local faded = false
+	local parts, cfs = {}, {}
+	local conn
+	conn = RunService.Heartbeat:Connect(function(dt)
+		local elapsed = os.clock() - start
+		if elapsed > duration then
+			conn:Disconnect()
+			return
+		end
+		if not faded and elapsed >= fadeAfter then
+			faded = true
+			for _, it in ipairs(items) do
+				if it.Part.Parent then
+					Util.FadeOut(it.Part, fadeTime)
+				end
+			end
+		end
+
+		table.clear(parts)
+		table.clear(cfs)
+		for _, it in ipairs(items) do
+			local p = it.Part
+			if p.Parent and not it.Settled then
+				local v = it.Velocity
+				if drag > 0 then v = v * math.max(0, 1 - drag * dt) end
+				v = v - Vector3.new(0, gravity * dt, 0)
+				local cf = p.CFrame
+				local pos = cf.Position + v * dt
+				local spin = it.Spin or Vector3.zero
+				local half = it.Radius or (math.max(p.Size.X, p.Size.Y, p.Size.Z) / 2)
+
+				if pos.Y < groundY + half and v.Y < 0 then
+					pos = Vector3.new(pos.X, groundY + half, pos.Z)
+					if -v.Y < 4 then
+						it.Settled = true
+						v = Vector3.zero
+					else
+						v = Vector3.new(v.X * 0.65, -v.Y * bounce, v.Z * 0.65)
+						spin = spin * 0.6
+						it.Spin = spin
+					end
+				end
+
+				it.Velocity = v
+				table.insert(parts, p)
+				table.insert(cfs, CFrame.new(pos) * cf.Rotation
+					* CFrame.Angles(spin.X * dt, spin.Y * dt, spin.Z * dt))
+			end
+		end
+		Util.Move(parts, cfs)
+	end)
+end
+
+----------------------------------------------------------------------
+-- EFFECT REGISTRY
+----------------------------------------------------------------------
+local Effects = {}          -- ordered list of effect definitions
+local EffectsByName = {}
+local refreshHook = nil     -- set by the GUI so new effects show up in the grid
+
+--[[
+	AddEffect(name, description, playFunction, [lifetimeSeconds])
+	  name         text shown on the tile (must be unique, same name = replaces the old one)
+	  description  shown in the menu while you hover the tile
+	  playFunction function(ctx) ... end     (it runs in its own thread, you may task.wait())
+	  lifetime     seconds after which everything in ctx.Folder is deleted (default CONFIG.DefaultLifetime)
+]]
+local function AddEffect(name, description, playFunction, lifetime)
+	assert(type(name) == "string" and type(playFunction) == "function",
+		'AddEffect("Name", "Description", function(ctx) ... end, [lifetime])')
+	local def = {
+		Name = name,
+		Description = description or "",
+		Play = playFunction,
+		Lifetime = lifetime or CONFIG.DefaultLifetime,
+	}
+	local existing = EffectsByName[name]
+	if existing then
+		local idx = table.find(Effects, existing)
+		if idx then table.remove(Effects, idx) end
+	end
+	table.insert(Effects, def)
+	EffectsByName[name] = def
+	if refreshHook then refreshHook() end
+	return def
+end
+
+----------------------------------------------------------------------
+-- =====================  YOUR DEATH EFFECTS GO HERE  =====================
+----------------------------------------------------------------------
+--[[
+	TEMPLATE  (copy, rename, edit - then it appears in the menu automatically)
+
+	AddEffect("My Effect", "Short description for the menu", function(ctx)
+		-- Everything you create should be parented to ctx.Folder (it is deleted automatically).
+		-- The REAL body is already hidden. You animate a copy of it:
+		--
+		--   ctx.Parts     list of the visible body-part copies (anchored, no collision, R6 + R15)
+		--   ctx.Ghost     the model that holds those copies
+		--   ctx.Folder    put all your new objects in here
+		--   ctx.Center    Vector3 - center of the body
+		--   ctx.Ground    Vector3 - spot on the floor under the body
+		--   ctx.Height    number  - body height in studs
+		--   ctx.Head      Head copy (may be nil)         ctx.Torso   Torso/UpperTorso copy
+		--   ctx.Root      a central part copy            ctx.Rig     "R6" or "R15"
+		--   ctx.IsPreview true while it plays inside a hover preview
+		--   ctx.Model / ctx.Humanoid   the original character (already hidden, nil in previews)
+		--
+		-- Helpers (all in the Util table, see the UTILITIES section above):
+		--   Util.Tween, Util.NewPart, Util.Recolor, Util.StripTextures, Util.Hide, Util.FadeOut,
+		--   Util.Move (move many parts at once), Util.MakeShards + Util.Ballistic (flying/bouncing pieces),
+		--   Util.Emit / Util.Emitter, Util.Flash, Util.Shockwave, Util.Lightning, Util.Shake,
+		--   Util.Rand, Util.PointInPart ...
+		--
+		-- Tip: don't use Workspace-only things (raycasts, Workspace:...) inside an effect, use ctx.Ground
+		-- and Util.Move instead, so the hover preview works too.
+
+		for _, part in ipairs(ctx.Parts) do
+			Util.Tween(part, 1, { Transparency = 1 })   -- example: simply fade away
+		end
+	end, 4)   -- 4 = seconds before cleanup (optional)
+]]
+
+-- 1) SHATTER ---------------------------------------------------------
+AddEffect("Shatter", "The body breaks into glassy shards.", function(ctx)
+	Util.Flash(ctx.Folder, ctx.Center, Color3.fromRGB(200, 235, 255), 5, 18, 0.35)
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		for _, it in ipairs(Util.MakeShards(ctx.Folder, part, 6, {
+			Material = Enum.Material.Glass,
+			Transparency = 0.15,
+			Origin = ctx.Center,
+		})) do
+			table.insert(items, it)
+		end
+		Util.Hide(part)
+	end
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 5, FadeAfter = 3.5, FadeTime = 1.3 })
+end, 7)
+
+-- 2) DISINTEGRATE ----------------------------------------------------
+AddEffect("Disintegrate", "Turns to dust and blows away in the wind.", function(ctx)
+	local wind = Util.RandomHorizontal() * Util.Rand(10, 16)
+	for _, part in ipairs(ctx.Parts) do
+		local vol = part.Size.X * part.Size.Y * part.Size.Z
+		local count = math.clamp(math.floor(vol * 2.2), 4, 14)
+		for _ = 1, count do
+			local s = Util.Rand(0.2, 0.45)
+			local dust = Util.NewPart(ctx.Folder, {
+				Size = Vector3.new(s, s, s),
+				CFrame = CFrame.new(Util.PointInPart(part))
+					* CFrame.Angles(Util.Rand(0, 6), Util.Rand(0, 6), Util.Rand(0, 6)),
+				Color = part.Color,
+			})
+			task.delay(Util.Rand(0.1, 1.4), function()
+				if not dust.Parent then return end
+				local drift = wind + Vector3.new(Util.Rand(-3, 3), Util.Rand(2, 8), Util.Rand(-3, 3))
+				Util.Tween(dust, Util.Rand(1.4, 2.4), {
+					CFrame = (dust.CFrame + drift) * CFrame.Angles(Util.Rand(-3, 3), Util.Rand(-3, 3), 0),
+					Transparency = 1,
+				}, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+			end)
+		end
+		task.delay(Util.Rand(0, 1), function()
+			if part.Parent then Util.FadeOut(part, 0.5) end
+		end)
+	end
+end, 6)
+
+-- 3) EXPLOSION -------------------------------------------------------
+AddEffect("Explosion", "Blows the body apart in a fiery blast.", function(ctx)
+	local c = ctx.Center
+	local anchor = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(c) })
+
+	Util.Flash(ctx.Folder, c, Color3.fromRGB(255, 170, 60), 10, 30, 0.6)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), Color3.fromRGB(255, 200, 120), 28, 0.5)
+	Util.Emit(anchor, 45, {
+		Texture = "rbxasset://textures/particles/fire_main.dds",
+		Color = ColorSequence.new(Color3.fromRGB(255, 200, 80), Color3.fromRGB(255, 60, 20)),
+		Size = NumberSequence.new(4, 0),
+		Transparency = NumberSequence.new(0, 1),
+		Lifetime = NumberRange.new(0.5, 1),
+		Speed = NumberRange.new(20, 40),
+		SpreadAngle = Vector2.new(180, 180),
+		LightEmission = 1,
+	})
+	Util.Emit(anchor, 25, Util.SmokeProps(Color3.fromRGB(60, 60, 60), 9))
+
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		local dir = part.Position - c
+		dir = (dir.Magnitude > 0.5) and dir.Unit or Util.RandomDirection()
+		table.insert(items, {
+			Part = part,
+			Velocity = dir * Util.Rand(35, 60) + Vector3.new(0, Util.Rand(25, 45), 0),
+			Spin = Util.RandomDirection() * Util.Rand(8, 18),
+		})
+		Util.Tween(part, 0.5, { Color = Color3.fromRGB(35, 30, 28) })   -- charred
+	end
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 4.5, FadeAfter = 3, FadeTime = 1.2 })
+end, 7)
+
+-- 4) FREEZE & SHATTER ------------------------------------------------
+AddEffect("Freeze & Shatter", "Frozen solid, then it bursts into ice.", function(ctx)
+	local ice = Color3.fromRGB(150, 220, 255)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, ice, Enum.Material.Ice, 0.4, 0.1)
+
+	local anchor = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(ctx.Center) })
+	local frost = Util.SparkProps(Color3.new(1, 1, 1), 0.6)
+	frost.Speed = NumberRange.new(3, 9)
+	Util.Emit(anchor, 30, frost)
+	Util.Shake(ctx.Parts, 1.2, 0.08)
+	task.wait(1.4)
+	if not ctx.Folder.Parent then return end
+
+	Util.Flash(ctx.Folder, ctx.Center, ice, 6, 20, 0.4)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), ice, 18, 0.5)
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		for _, it in ipairs(Util.MakeShards(ctx.Folder, part, 5, {
+			Color = function() return ice:Lerp(Color3.new(1, 1, 1), Util.Rand(0, 0.5)) end,
+			Material = Enum.Material.Ice,
+			Transparency = 0.1,
+			Origin = ctx.Center,
+		})) do
+			table.insert(items, it)
+		end
+		Util.Hide(part)
+	end
+	Util.Emit(anchor, 40, frost)
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 4, FadeAfter = 2.8, FadeTime = 1.1 })
+end, 8)
+
+-- 5) PETRIFY ---------------------------------------------------------
+AddEffect("Petrify", "Turns to stone, then crumbles to rubble.", function(ctx)
+	local stone = Color3.fromRGB(120, 120, 126)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, stone, Enum.Material.Slate, 0.9, 0)
+	task.wait(1.7)
+	if not ctx.Folder.Parent then return end
+
+	local anchor = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(ctx.Ground + Vector3.new(0, 1, 0)) })
+	Util.Emit(anchor, 25, Util.SmokeProps(Color3.fromRGB(140, 140, 140), 6))
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		for _, it in ipairs(Util.MakeShards(ctx.Folder, part, 5, {
+			Color = function() return stone:Lerp(Color3.new(0, 0, 0), Util.Rand(0, 0.4)) end,
+			Material = Enum.Material.Slate,
+			MinSize = 0.4, MaxSize = 0.9,
+			MinSpeed = 2, MaxSpeed = 9,
+			MinUp = 0, MaxUp = 6,
+			Origin = ctx.Center,
+		})) do
+			table.insert(items, it)
+		end
+		Util.Hide(part)
+	end
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 4, FadeAfter = 2.8, FadeTime = 1.1, Bounce = 0.25 })
+end, 8)
+
+-- 6) LIGHTNING STRIKE ------------------------------------------------
+AddEffect("Lightning Strike", "A bolt from the sky fries the body.", function(ctx)
+	local color = Color3.fromRGB(190, 220, 255)
+	local top = ctx.Center + Vector3.new(Util.Rand(-6, 6), 70, Util.Rand(-6, 6))
+	Util.StripTextures(ctx.Ghost, true)
+
+	local anchor = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(ctx.Center) })
+	for i = 1, 3 do
+		local bolts = Util.Lightning(ctx.Folder, top, ctx.Center, color, 0.9)
+		Util.Flash(ctx.Folder, ctx.Center, color, 12, 40, 0.15)
+		if i == 1 then
+			Util.Recolor(ctx.Parts, Color3.fromRGB(25, 25, 25), Enum.Material.Slate, 0.08)
+			Util.Emit(anchor, 40, Util.SparkProps(color, 0.4))
+			Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), color, 20, 0.4)
+		end
+		task.wait(0.08)
+		for _, b in ipairs(bolts) do b:Destroy() end
+		task.wait(0.06)
+	end
+	if not ctx.Folder.Parent then return end
+
+	Util.Shake(ctx.Parts, 0.7, 0.15)
+	Util.Emit(anchor, 25, Util.SmokeProps(Color3.fromRGB(50, 50, 50), 5))
+	task.wait(0.8)
+	for _, p in ipairs(ctx.Parts) do
+		Util.FadeOut(p, 1.2)
+	end
+end, 5)
+
+-- 7) ASCEND ----------------------------------------------------------
+AddEffect("Ascend", "Turns into light and rises to the sky.", function(ctx)
+	local gold = Color3.fromRGB(255, 244, 200)
+	Util.Recolor(ctx.Parts, Color3.new(1, 1, 1), Enum.Material.Neon, 0.4, 0.1)
+
+	local pillar = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(90, 5, 5),
+		CFrame = CFrame.new(ctx.Ground + Vector3.new(0, 45, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = gold,
+		Material = Enum.Material.Neon,
+		Transparency = 0.55,
+	})
+	Util.Tween(pillar, 2.8, { Size = Vector3.new(90, 0.4, 0.4), Transparency = 1 },
+		Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	Util.Flash(ctx.Folder, ctx.Center, gold, 8, 28, 2.5)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), gold, 16, 0.8)
+
+	local anchor = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(ctx.Center) })
+	local sparkles = Util.Emitter(anchor, {
+		Rate = 70,
+		Color = ColorSequence.new(gold),
+		Size = NumberSequence.new(0.5, 0),
+		Lifetime = NumberRange.new(0.8, 1.5),
+		Speed = NumberRange.new(1, 5),
+		SpreadAngle = Vector2.new(180, 180),
+		LightEmission = 1,
+	})
+
+	task.wait(0.5)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do
+		Util.Tween(p, 2.6, { CFrame = p.CFrame + Vector3.new(0, 30, 0) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		Util.FadeOut(p, 2.6, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	end
+	Util.Tween(anchor, 2.6, { CFrame = anchor.CFrame + Vector3.new(0, 30, 0) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	task.wait(2.6)
+	sparkles.Enabled = false
+end, 6)
+
+-- 8) VORTEX ----------------------------------------------------------
+AddEffect("Vortex", "Sucked into a swirling black hole.", function(ctx)
+	local center = ctx.Center
+	local purple = Color3.fromRGB(170, 80, 255)
+
+	local hole = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(0.5, 0.5, 0.5),
+		CFrame = CFrame.new(center),
+		Color = Color3.new(0, 0, 0),
+	})
+	Util.Tween(hole, 0.5, { Size = Vector3.new(3.5, 3.5, 3.5) }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	local swirl = Util.Emitter(hole, {
+		Rate = 80,
+		Color = ColorSequence.new(purple),
+		Size = NumberSequence.new(0.8, 0),
+		Lifetime = NumberRange.new(0.5, 0.9),
+		Speed = NumberRange.new(6, 12),
+		SpreadAngle = Vector2.new(180, 180),
+		LightEmission = 1,
+	})
+
+	local data, parts, cfs = {}, {}, {}
+	for i, p in ipairs(ctx.Parts) do
+		local rel = p.Position - center
+		data[i] = {
+			Part = p,
+			Radius = Vector3.new(rel.X, 0, rel.Z).Magnitude,
+			Angle = math.atan2(rel.Z, rel.X),
+			Height = rel.Y,
+			Size = p.Size,
+			Rot = p.CFrame.Rotation,
+		}
+		parts[i] = p
+		cfs[i] = p.CFrame
+	end
+
+	local duration = 1.8
+	local start = os.clock()
+	while ctx.Folder.Parent do
+		local t = (os.clock() - start) / duration
+		if t >= 1 then break end
+		local a = t * t
+		for i, d in ipairs(data) do
+			local r = (d.Radius + 2 * math.sin(t * math.pi)) * (1 - a)
+			local ang = d.Angle + a * 14
+			local pos = center + Vector3.new(math.cos(ang) * r, d.Height * (1 - a), math.sin(ang) * r)
+			cfs[i] = CFrame.new(pos) * d.Rot * CFrame.Angles(0, a * 12, 0)
+			local sz = d.Size * math.max(1 - a, 0.05)
+			d.Part.Size = Vector3.new(math.max(sz.X, 0.05), math.max(sz.Y, 0.05), math.max(sz.Z, 0.05))
+		end
+		Util.Move(parts, cfs)
+		RunService.Heartbeat:Wait()
+	end
+	if not ctx.Folder.Parent then return end
+
+	for _, d in ipairs(data) do Util.Hide(d.Part) end
+	Util.Tween(hole, 0.25, { Size = Vector3.new(0.2, 0.2, 0.2) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	Util.Flash(ctx.Folder, center, purple, 10, 26, 0.5)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), purple, 22, 0.6)
+	local burst = Util.SparkProps(purple, 0.7)
+	burst.Speed = NumberRange.new(15, 30)
+	Util.Emit(hole, 40, burst)
+	task.wait(0.25)
+	swirl.Enabled = false
+	Util.Tween(hole, 0.2, { Transparency = 1 })
+end, 5)
+
+-- 9) VOXEL COLLAPSE --------------------------------------------------
+AddEffect("Voxel Collapse", "Turns into blocks that tumble apart.", function(ctx)
+	local cube = 0.75
+	local MAX_BLOCKS = 260
+	local blocks = {}
+	for _, part in ipairs(ctx.Parts) do
+		local s = part.Size
+		local nx = math.max(1, math.round(s.X / cube))
+		local ny = math.max(1, math.round(s.Y / cube))
+		local nz = math.max(1, math.round(s.Z / cube))
+		local cx, cy, cz = s.X / nx, s.Y / ny, s.Z / nz
+		for x = 1, nx do
+			for y = 1, ny do
+				for z = 1, nz do
+					if #blocks < MAX_BLOCKS then
+						local offset = Vector3.new(
+							(x - 0.5) * cx - s.X / 2,
+							(y - 0.5) * cy - s.Y / 2,
+							(z - 0.5) * cz - s.Z / 2
+						)
+						table.insert(blocks, Util.NewPart(ctx.Folder, {
+							Size = Vector3.new(cx, cy, cz) * 0.95,
+							CFrame = part.CFrame * CFrame.new(offset),
+							Color = part.Color,
+						}))
+					end
+				end
+			end
+		end
+		Util.Hide(part)
+	end
+
+	task.wait(0.6)
+	if not ctx.Folder.Parent then return end
+	table.sort(blocks, function(a, b) return a.Position.Y > b.Position.Y end)   -- top falls first
+
+	local batchSize = 18
+	for i = 1, #blocks, batchSize do
+		local items = {}
+		for j = i, math.min(i + batchSize - 1, #blocks) do
+			table.insert(items, {
+				Part = blocks[j],
+				Velocity = Util.RandomHorizontal() * Util.Rand(2, 9) + Vector3.new(0, Util.Rand(0, 6), 0),
+				Spin = Util.RandomDirection() * Util.Rand(2, 8),
+			})
+		end
+		Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 3.2, FadeAfter = 2.2, FadeTime = 0.9, Bounce = 0.4 })
+		task.wait(0.07)
+	end
+end, 9)
+
+-- 10) GHOST SOUL -----------------------------------------------------
+AddEffect("Ghost Soul", "A translucent soul drifts up and fades.", function(ctx)
+	local blue = Color3.fromRGB(180, 225, 255)
+	Util.Recolor(ctx.Parts, blue, Enum.Material.Neon, 0.35, 0.45)
+
+	local anchor = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(ctx.Center) })
+	local wisps = Util.SmokeProps(blue, 3)
+	wisps.Rate = 25
+	wisps.Acceleration = Vector3.new(0, 2, 0)
+	local wispEmitter = Util.Emitter(anchor, wisps)
+
+	task.wait(0.4)
+	if not ctx.Folder.Parent then return end
+
+	local duration = 3.4
+	for _, p in ipairs(ctx.Parts) do
+		Util.FadeOut(p, duration, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	end
+
+	local parts, base, cfs = {}, {}, {}
+	for i, p in ipairs(ctx.Parts) do
+		parts[i] = p
+		base[i] = p.CFrame
+	end
+	parts[#parts + 1] = anchor
+	base[#base + 1] = anchor.CFrame
+
+	local start = os.clock()
+	while ctx.Folder.Parent do
+		local t = (os.clock() - start) / duration
+		if t >= 1 then break end
+		local offset = Vector3.new(math.sin(t * 14) * 1.1 * t, 24 * t * t, math.cos(t * 11) * 1.1 * t)
+		for i = 1, #parts do
+			cfs[i] = base[i] + offset
+		end
+		Util.Move(parts, cfs)
+		RunService.Heartbeat:Wait()
+	end
+	wispEmitter.Enabled = false
+end, 6)
+
+-- 11) MELT -----------------------------------------------------------
+AddEffect("Melt", "Melts into a puddle of toxic goo.", function(ctx)
+	local goo = Color3.fromRGB(90, 230, 70)
+	local gy = ctx.Ground.Y
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, goo, Enum.Material.SmoothPlastic, 0.5, 0.1)
+
+	local puddle = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.25, 1, 1),
+		CFrame = CFrame.new(ctx.Ground.X, gy + 0.12, ctx.Ground.Z) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = goo,
+		Material = Enum.Material.Glass,
+		Transparency = 0.15,
+	})
+	Util.Tween(puddle, 2.4, { Size = Vector3.new(0.25, 9, 9) }, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+
+	local bubbleAnchor = Util.NewPart(ctx.Folder, {
+		Transparency = 1,
+		Size = Vector3.new(6, 0.2, 6),
+		CFrame = CFrame.new(ctx.Ground.X, gy + 0.3, ctx.Ground.Z),
+	})
+	local bubbles = Util.Emitter(bubbleAnchor, {
+		Rate = 18,
+		Color = ColorSequence.new(goo),
+		Size = NumberSequence.new(0.5, 0),
+		Lifetime = NumberRange.new(0.6, 1.2),
+		Speed = NumberRange.new(2, 6),
+		SpreadAngle = Vector2.new(35, 35),
+		LightEmission = 0.4,
+	})
+
+	task.wait(0.3)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do
+		local rel = p.Position - ctx.Center
+		local s = p.Size
+		Util.Tween(p, 2.2, {
+			CFrame = CFrame.new(ctx.Center.X + rel.X * 1.8, gy + 0.2, ctx.Center.Z + rel.Z * 1.8),
+			Size = Vector3.new(s.X * 1.4, 0.25, s.Z * 1.4),
+		}, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+	end
+	task.wait(2.5)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do
+		Util.FadeOut(p, 1.2)
+	end
+	Util.Tween(puddle, 1.2, { Transparency = 1 })
+	bubbles.Enabled = false
+end, 7)
+
+-- 12) GLITCH ---------------------------------------------------------
+AddEffect("Glitch", "Flickers and tears itself out of existence.", function(ctx)
+	Util.StripTextures(ctx.Ghost, true)
+	local palette = {
+		Color3.fromRGB(255, 40, 90), Color3.fromRGB(40, 255, 235),
+		Color3.fromRGB(255, 255, 255), Color3.fromRGB(255, 70, 255),
+	}
+	local base, orig = {}, {}
+	for i, p in ipairs(ctx.Parts) do
+		base[i] = p.CFrame
+		orig[i] = p.Color
+		p.Material = Enum.Material.Neon
+	end
+
+	local duration = 1.4
+	local start = os.clock()
+	while ctx.Folder.Parent do
+		local t = (os.clock() - start) / duration
+		if t >= 1 then break end
+		for i, p in ipairs(ctx.Parts) do
+			if Util.Rand(0, 1) < 0.2 + 0.6 * t then
+				p.Color = palette[Util.RandInt(1, #palette)]
+				p.CFrame = base[i] + Vector3.new(Util.Rand(-1.2, 1.2), Util.Rand(-0.3, 0.3), Util.Rand(-0.6, 0.6))
+				p.Transparency = Util.Rand(0, 0.7)
+			else
+				p.Color = orig[i]
+				p.CFrame = base[i]
+				p.Transparency = 0
+			end
+		end
+		if Util.Rand(0, 1) < 0.6 then
+			local bar = Util.NewPart(ctx.Folder, {
+				Size = Vector3.new(Util.Rand(2, 6), 0.12, 0.2),
+				CFrame = CFrame.new(ctx.Center + Vector3.new(
+					Util.Rand(-1.5, 1.5), Util.Rand(-ctx.Height / 2, ctx.Height / 2), Util.Rand(-0.5, 0.5))),
+				Color = palette[Util.RandInt(1, #palette)],
+				Material = Enum.Material.Neon,
+			})
+			Debris:AddItem(bar, 0.08)
+		end
+		RunService.Heartbeat:Wait()
+	end
+	if not ctx.Folder.Parent then return end
+
+	for _, p in ipairs(ctx.Parts) do Util.Hide(p) end
+	Util.Flash(ctx.Folder, ctx.Center, Color3.new(1, 1, 1), 6, 20, 0.3)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), Color3.new(1, 1, 1), 9, 0.3)
+end, 4)
+
+-- 13) CONFETTI -------------------------------------------------------
+AddEffect("Confetti", "Pops into a shower of confetti.", function(ctx)
+	Util.Flash(ctx.Folder, ctx.Center, Color3.fromRGB(255, 240, 200), 6, 22, 0.4)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), Color3.new(1, 1, 1), 12, 0.4)
+	for _, p in ipairs(ctx.Parts) do Util.Hide(p) end
+
+	local items = {}
+	for _ = 1, 110 do
+		local piece = Util.NewPart(ctx.Folder, {
+			Size = Vector3.new(Util.Rand(0.25, 0.5), 0.05, Util.Rand(0.3, 0.6)),
+			CFrame = CFrame.new(ctx.Center + Util.RandomDirection() * Util.Rand(0, 1.2))
+				* CFrame.Angles(Util.Rand(0, 6), Util.Rand(0, 6), Util.Rand(0, 6)),
+			Color = Color3.fromHSV(Util.Rand(0, 1), 0.8, 1),
+			Material = Enum.Material.Neon,
+		})
+		table.insert(items, {
+			Part = piece,
+			Velocity = Util.RandomDirection() * Util.Rand(8, 26) + Vector3.new(0, Util.Rand(14, 30), 0),
+			Spin = Util.RandomDirection() * Util.Rand(8, 25),
+			Radius = 0.1,
+		})
+	end
+	Util.Ballistic(items, {
+		GroundY = ctx.Ground.Y, Gravity = 28, Drag = 1.6, Bounce = 0.1,
+		Duration = 5, FadeAfter = 3.8, FadeTime = 1,
+	})
+end, 7)
+
+-- 14) TIMBER ---------------------------------------------------------
+AddEffect("Timber", "Stiffens and topples over like a felled tree.", function(ctx)
+	local pivot = ctx.Ground
+	local fall = Util.RandomHorizontal()
+	local axis = Vector3.yAxis:Cross(fall)
+	local base, cfs = {}, {}
+	for i, p in ipairs(ctx.Parts) do base[i] = p.CFrame end
+
+	local function apply(angle)
+		local rot = CFrame.new(pivot) * CFrame.fromAxisAngle(axis, angle) * CFrame.new(-pivot)
+		local lift = Vector3.new(0, 0.8 * math.clamp(angle / 1.5, 0, 1), 0)
+		for i = 1, #ctx.Parts do
+			cfs[i] = rot * base[i] + lift
+		end
+		Util.Move(ctx.Parts, cfs)
+	end
+
+	local function animate(duration, fn)
+		local start = os.clock()
+		while ctx.Folder.Parent do
+			local t = (os.clock() - start) / duration
+			if t >= 1 then
+				fn(1)
+				break
+			end
+			fn(t)
+			RunService.Heartbeat:Wait()
+		end
+	end
+
+	animate(0.35, function(t) apply(-0.07 * math.sin(t * math.pi)) end)   -- lean back
+	animate(0.8, function(t) apply(1.5 * t * t) end)                      -- fall
+	if not ctx.Folder.Parent then return end
+
+	local dust = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(ctx.Ground + fall * 3 + Vector3.new(0, 0.5, 0)) })
+	Util.Emit(dust, 25, Util.SmokeProps(Color3.fromRGB(170, 170, 170), 6))
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), Color3.fromRGB(210, 210, 210), 14, 0.5)
+	animate(0.25, function(t) apply(1.5 - 0.12 * math.sin(t * math.pi)) end)   -- bounce
+	task.wait(1)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do
+		Util.FadeOut(p, 1)
+	end
+end, 5.5)
+
+-- 15) BURN TO ASH ----------------------------------------------------
+AddEffect("Burn to Ash", "Smolders, chars and crumbles into ash.", function(ctx)
+	local ember = Color3.fromRGB(255, 120, 30)
+	local charcoal = Color3.fromRGB(30, 28, 27)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, ember, Enum.Material.Neon, 0.35)
+	Util.Flash(ctx.Folder, ctx.Center, ember, 6, 24, 1.2)
+
+	local anchor = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(ctx.Center) })
+	local fire = Util.SparkProps(ember, 1.5)
+	fire.Speed = NumberRange.new(4, 10)
+	fire.Acceleration = Vector3.new(0, 8, 0)
+	Util.Emit(anchor, 35, fire)
+
+	task.wait(0.6)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do
+		Util.Tween(p, 0.8, { Color = charcoal })
+	end
+	task.wait(0.8)
+	if not ctx.Folder.Parent then return end
+
+	local wind = Util.RandomHorizontal() * Util.Rand(5, 9)
+	for _, part in ipairs(ctx.Parts) do
+		part.Material = Enum.Material.Slate
+		local count = math.clamp(math.floor(part.Size.X * part.Size.Y * part.Size.Z * 2), 4, 12)
+		for _ = 1, count do
+			local isEmber = Util.Rand(0, 1) < 0.2
+			local gray = Util.RandInt(50, 110)
+			local s = Util.Rand(0.15, 0.4)
+			local speck = Util.NewPart(ctx.Folder, {
+				Size = Vector3.new(s, s, s),
+				CFrame = CFrame.new(Util.PointInPart(part))
+					* CFrame.Angles(Util.Rand(0, 6), Util.Rand(0, 6), Util.Rand(0, 6)),
+				Color = isEmber and ember or Color3.fromRGB(gray, gray, gray),
+				Material = isEmber and Enum.Material.Neon or Enum.Material.SmoothPlastic,
+			})
+			task.delay(Util.Rand(0, 0.8), function()
+				if not speck.Parent then return end
+				local drift = wind + Vector3.new(Util.Rand(-2, 2), Util.Rand(3, 9), Util.Rand(-2, 2))
+				Util.Tween(speck, Util.Rand(1.6, 2.8), {
+					CFrame = (speck.CFrame + drift) * CFrame.Angles(Util.Rand(-3, 3), Util.Rand(-3, 3), 0),
+					Transparency = 1,
+				}, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+			end)
+		end
+		task.delay(Util.Rand(0, 0.7), function()
+			if part.Parent then Util.FadeOut(part, 0.6) end
+		end)
+	end
+end, 7)
+
+-- 16) SPIN OUT -------------------------------------------------------
+AddEffect("Spin Out", "Spins faster and faster, shrinks, then pops.", function(ctx)
+	local c = ctx.Center
+	local parts = ctx.Parts
+	local rels, rots, sizes, cfs = {}, {}, {}, {}
+	for i, p in ipairs(parts) do
+		rels[i] = p.Position - c
+		rots[i] = p.CFrame.Rotation
+		sizes[i] = p.Size
+		cfs[i] = p.CFrame
+	end
+
+	local duration = 1.4
+	local start = os.clock()
+	while ctx.Folder.Parent do
+		local t = (os.clock() - start) / duration
+		if t >= 1 then break end
+		local scale = 1 - 0.85 * t * t
+		local spin = CFrame.new(c + Vector3.new(0, 5 * t, 0)) * CFrame.Angles(0, t * t * 30, 0) * CFrame.new(-c)
+		for i, p in ipairs(parts) do
+			cfs[i] = spin * (CFrame.new(c + rels[i] * scale) * rots[i])
+			local sz = sizes[i] * scale
+			p.Size = Vector3.new(math.max(sz.X, 0.05), math.max(sz.Y, 0.05), math.max(sz.Z, 0.05))
+		end
+		Util.Move(parts, cfs)
+		RunService.Heartbeat:Wait()
+	end
+	if not ctx.Folder.Parent then return end
+
+	local pop = c + Vector3.new(0, 5, 0)
+	local items = {}
+	for _, p in ipairs(parts) do
+		for _, it in ipairs(Util.MakeShards(ctx.Folder, p, 2, {
+			Color = Color3.new(1, 1, 1),
+			Material = Enum.Material.Neon,
+			MinSize = 0.2, MaxSize = 0.4,
+		})) do
+			table.insert(items, it)
+		end
+		Util.Hide(p)
+	end
+	Util.Flash(ctx.Folder, pop, Color3.new(1, 1, 1), 8, 26, 0.4)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), Color3.new(1, 1, 1), 14, 0.5)
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 3, FadeAfter = 1.8, FadeTime = 1 })
+end, 5)
+
+-- 17) BEAM UP --------------------------------------------------------
+AddEffect("Beam Up", "Dematerializes in a beam of light.", function(ctx)
+	local cyan = Color3.fromRGB(120, 230, 255)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, cyan, Enum.Material.Neon, 0.3, 0.2)
+	Util.Flash(ctx.Folder, ctx.Center, cyan, 8, 26, 1.2)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), cyan, 12, 0.7)
+
+	local pillar = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(60, 3.5, 3.5),
+		CFrame = CFrame.new(ctx.Ground + Vector3.new(0, 30, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = cyan,
+		Material = Enum.Material.Neon,
+		Transparency = 0.5,
+	})
+	Util.Tween(pillar, 1.6, { Size = Vector3.new(60, 0.3, 0.3), Transparency = 1 },
+		Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+
+	task.wait(0.35)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do
+		local s = p.Size
+		Util.Tween(p, 0.9, {
+			CFrame = CFrame.new(ctx.Center.X, p.Position.Y + 16, ctx.Center.Z),
+			Size = Vector3.new(s.X * 0.25, s.Y * 3, s.Z * 0.25),
+			Transparency = 1,
+		}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	end
+	task.wait(0.5)
+	if not ctx.Folder.Parent then return end
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), cyan, 18, 0.7)
+end, 4)
+
+-- 18) INFLATE & POP --------------------------------------------------
+AddEffect("Inflate & Pop", "Swells up like a balloon until it bursts.", function(ctx)
+	local red = Color3.fromRGB(255, 70, 90)
+	local c = ctx.Center
+	Util.StripTextures(ctx.Ghost, true)
+
+	local parts = ctx.Parts
+	local rels, rots, sizes, colors, cfs = {}, {}, {}, {}, {}
+	for i, p in ipairs(parts) do
+		rels[i] = p.Position - c
+		rots[i] = p.CFrame.Rotation
+		sizes[i] = p.Size
+		colors[i] = p.Color
+		cfs[i] = p.CFrame
+		p.Material = Enum.Material.SmoothPlastic
+	end
+
+	local duration = 1.3
+	local start = os.clock()
+	while ctx.Folder.Parent do
+		local t = (os.clock() - start) / duration
+		if t >= 1 then break end
+		local scale = 1 + 1.3 * t
+		local wob = 0.1 * t + 0.001
+		for i, p in ipairs(parts) do
+			cfs[i] = CFrame.new(c + rels[i] * scale
+				+ Vector3.new(Util.Rand(-wob, wob), Util.Rand(-wob, wob), Util.Rand(-wob, wob))) * rots[i]
+			p.Size = sizes[i] * scale
+			p.Color = colors[i]:Lerp(red, t)
+		end
+		Util.Move(parts, cfs)
+		RunService.Heartbeat:Wait()
+	end
+	if not ctx.Folder.Parent then return end
+
+	local items = {}
+	for _, p in ipairs(parts) do
+		for _, it in ipairs(Util.MakeShards(ctx.Folder, p, 5, {
+			Color = red,
+			Material = Enum.Material.SmoothPlastic,
+			MinSize = 0.4, MaxSize = 0.9,
+			MinSpeed = 20, MaxSpeed = 45,
+			Origin = c,
+		})) do
+			table.insert(items, it)
+		end
+		Util.Hide(p)
+	end
+	Util.Flash(ctx.Folder, c, red, 8, 26, 0.4)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), red, 20, 0.5)
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 3.5, FadeAfter = 2.3, FadeTime = 1 })
+end, 6)
+
+-- 19) ZERO GRAVITY ---------------------------------------------------
+AddEffect("Zero Gravity", "Drifts apart and floats away into the sky.", function(ctx)
+	Util.Flash(ctx.Folder, ctx.Center, Color3.fromRGB(200, 210, 255), 4, 18, 0.5)
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		local dir = part.Position - ctx.Center
+		dir = (dir.Magnitude > 0.3) and dir.Unit or Util.RandomDirection()
+		table.insert(items, {
+			Part = part,
+			Velocity = dir * Util.Rand(1, 4) + Vector3.new(0, Util.Rand(1.5, 4), 0),
+			Spin = Util.RandomDirection() * Util.Rand(0.8, 3),
+		})
+	end
+	Util.Ballistic(items, { Gravity = -2, Duration = 4.5, FadeAfter = 3.2, FadeTime = 1.2 })
+end, 6)
+
+-- 20) SLASH ----------------------------------------------------------
+AddEffect("Slash", "Cut in two by a diagonal slash.", function(ctx)
+	local c = ctx.Center
+	local yaw = ctx.IsPreview and 0 or Util.Rand(0, math.pi)
+	local frame = CFrame.new(c) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(0, 0, Util.Rand(-0.6, 0.6))
+
+	local bar = Util.NewPart(ctx.Folder, {
+		Size = Vector3.new(0.5, 0.18, 0.18),
+		CFrame = frame,
+		Color = Color3.new(1, 1, 1),
+		Material = Enum.Material.Neon,
+	})
+	Util.Tween(bar, 0.08, { Size = Vector3.new(18, 0.18, 0.18) })
+	Util.Flash(ctx.Folder, c, Color3.new(1, 1, 1), 8, 24, 0.4)
+	task.wait(0.1)
+	if not ctx.Folder.Parent then return end
+	Util.Tween(bar, 0.3, { Transparency = 1, Size = Vector3.new(18, 0.02, 0.02) })
+
+	local normal = frame.UpVector
+	local along = frame.RightVector
+	local items = {}
+	for _, p in ipairs(ctx.Parts) do
+		local side = frame:PointToObjectSpace(p.Position).Y
+		local sign
+		if math.abs(side) < 0.25 then
+			sign = (Util.Rand(0, 1) < 0.5) and 1 or -1
+		else
+			sign = (side > 0) and 1 or -1
+		end
+		table.insert(items, {
+			Part = p,
+			Velocity = normal * sign * Util.Rand(5, 9) + along * Util.Rand(-3, 3)
+				+ Vector3.new(0, (sign > 0) and Util.Rand(6, 11) or Util.Rand(0, 3), 0),
+			Spin = Util.RandomDirection() * Util.Rand(1, 4),
+		})
+	end
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 4, FadeAfter = 2.7, FadeTime = 1.2, Bounce = 0.3 })
+end, 6)
+
+-- 21) SINK -----------------------------------------------------------
+AddEffect("Sink", "Sinks into the ground like quicksand.", function(ctx)
+	local dirt = Color3.fromRGB(150, 120, 90)
+	for i = 0, 2 do
+		task.delay(i * 0.35, function()
+			if ctx.Folder.Parent then
+				Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.15, 0), dirt, 9 + i * 3, 1.1)
+			end
+		end)
+	end
+	local anchor = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(ctx.Ground + Vector3.new(0, 0.5, 0)) })
+	Util.Emit(anchor, 20, Util.SmokeProps(dirt, 5))
+
+	local drop = ctx.Height + 1.5
+	for _, p in ipairs(ctx.Parts) do
+		Util.Tween(p, 2, {
+			CFrame = p.CFrame * CFrame.Angles(Util.Rand(-0.2, 0.2), 0, Util.Rand(-0.2, 0.2)) - Vector3.new(0, drop, 0),
+		}, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+	end
+	task.wait(2.1)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do Util.Hide(p) end
+end, 4)
+
+-- 22) CRT OFF --------------------------------------------------------
+AddEffect("CRT Off", "Collapses to a line, then a dot, like an old TV.", function(ctx)
+	local c = ctx.Center
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, Color3.new(1, 1, 1), Enum.Material.Neon, 0.15, 0)
+	task.wait(0.2)
+	if not ctx.Folder.Parent then return end
+
+	for _, p in ipairs(ctx.Parts) do   -- squash to a horizontal line
+		local s = p.Size
+		Util.Tween(p, 0.25, {
+			CFrame = CFrame.new(p.Position.X, c.Y, p.Position.Z),
+			Size = Vector3.new(s.X * 1.4, 0.06, s.Z * 1.4),
+		}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	end
+	task.wait(0.35)
+	if not ctx.Folder.Parent then return end
+
+	for _, p in ipairs(ctx.Parts) do   -- collapse to a dot
+		Util.Tween(p, 0.3, {
+			CFrame = CFrame.new(c),
+			Size = Vector3.new(0.12, 0.06, 0.12),
+		}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	end
+	task.wait(0.32)
+	if not ctx.Folder.Parent then return end
+
+	for _, p in ipairs(ctx.Parts) do Util.Hide(p) end
+	local dot = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(0.5, 0.5, 0.5),
+		CFrame = CFrame.new(c),
+		Color = Color3.new(1, 1, 1),
+		Material = Enum.Material.Neon,
+	})
+	Util.Tween(dot, 0.6, { Size = Vector3.new(0.05, 0.05, 0.05), Transparency = 1 })
+	Util.Flash(ctx.Folder, c, Color3.new(1, 1, 1), 5, 16, 0.4)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), Color3.new(1, 1, 1), 8, 0.4)
+end, 4)
+
+-- Small helpers used by the next batch of effects ---------------------
+local function outwardFrom(pos, center)
+	local d = pos - center
+	if d.Magnitude > 0.3 then return d.Unit end
+	return Util.RandomDirection()
+end
+
+local function surfacePoint(part)
+	local s = part.Size
+	local p = Vector3.new(Util.Rand(-0.5, 0.5) * s.X, Util.Rand(-0.5, 0.5) * s.Y, Util.Rand(-0.5, 0.5) * s.Z)
+	local sign = (Util.Rand(0, 1) < 0.5) and -0.5 or 0.5
+	local axis = Util.RandInt(1, 3)
+	if axis == 1 then
+		p = Vector3.new(sign * s.X, p.Y, p.Z)
+	elseif axis == 2 then
+		p = Vector3.new(p.X, sign * s.Y, p.Z)
+	else
+		p = Vector3.new(p.X, p.Y, sign * s.Z)
+	end
+	return part.CFrame:PointToWorldSpace(p)
+end
+
+-- A flock of small flapping wings that scatter from the body (bats, butterflies...).
+-- opts: Colors (list), Count, Speed, Size (Vector3), Flap, Duration, Material
+local function runSwarm(ctx, opts)
+	for _, p in ipairs(ctx.Parts) do
+		Util.FadeOut(p, 0.4)
+	end
+	local agents, parts, cfs = {}, {}, {}
+	for i = 1, opts.Count do
+		local src = ctx.Parts[Util.RandInt(1, #ctx.Parts)]
+		local wing = Util.NewPart(ctx.Folder, {
+			Size = opts.Size,
+			CFrame = CFrame.new(Util.PointInPart(src)),
+			Color = opts.Colors[Util.RandInt(1, #opts.Colors)],
+			Material = opts.Material or Enum.Material.SmoothPlastic,
+		})
+		agents[i] = {
+			Part = wing,
+			Pos = wing.Position,
+			Vel = Util.RandomDirection() * opts.Speed + Vector3.new(0, opts.Speed * 0.6, 0),
+			Phase = Util.Rand(0, 6.28),
+		}
+		parts[i] = wing
+		cfs[i] = wing.CFrame
+	end
+
+	local start = os.clock()
+	local last = start
+	while ctx.Folder.Parent do
+		local now = os.clock()
+		local t = (now - start) / opts.Duration
+		if t >= 1 then break end
+		local dt = now - last
+		last = now
+		local fade = math.clamp((t - 0.7) / 0.3, 0, 1)
+		for i, a in ipairs(agents) do
+			a.Vel = a.Vel + (Util.RandomDirection() * opts.Speed * 3 + Vector3.new(0, opts.Speed * 0.5, 0)) * dt
+			if a.Vel.Magnitude > opts.Speed * 1.6 then
+				a.Vel = a.Vel.Unit * opts.Speed * 1.6
+			end
+			a.Pos = a.Pos + a.Vel * dt
+			if a.Pos.Y < ctx.Ground.Y + 0.3 then
+				a.Pos = Vector3.new(a.Pos.X, ctx.Ground.Y + 0.3, a.Pos.Z)
+				a.Vel = Vector3.new(a.Vel.X, math.abs(a.Vel.Y), a.Vel.Z)
+			end
+			local look = (a.Vel.Magnitude > 0.1) and a.Vel.Unit or Vector3.new(0, 0, -1)
+			local up = (math.abs(look.Y) > 0.95) and Vector3.xAxis or Vector3.yAxis
+			cfs[i] = CFrame.lookAt(a.Pos, a.Pos + look, up)
+			local flap = 1 + 0.6 * math.sin(now * opts.Flap + a.Phase)
+			a.Part.Size = Vector3.new(opts.Size.X * flap, opts.Size.Y, opts.Size.Z)
+			a.Part.Transparency = fade
+		end
+		Util.Move(parts, cfs)
+		RunService.Heartbeat:Wait()
+	end
+end
+
+-- 23) CODE RAIN ------------------------------------------------------
+AddEffect("Code Rain", "Dissolves into streams of falling green code.", function(ctx)
+	local green = Color3.fromRGB(60, 255, 110)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, green, Enum.Material.Neon, 0.3, 0.15)
+	task.wait(0.4)
+	if not ctx.Folder.Parent then return end
+	for _, part in ipairs(ctx.Parts) do
+		local count = math.clamp(math.floor(part.Size.X * part.Size.Z * 6), 3, 10)
+		for _ = 1, count do
+			local len = Util.Rand(0.6, 1.8)
+			local bar = Util.NewPart(ctx.Folder, {
+				Size = Vector3.new(0.14, len, 0.14),
+				CFrame = CFrame.new(Util.PointInPart(part)),
+				Color = green:Lerp(Color3.new(1, 1, 1), Util.Rand(0, 0.5)),
+				Material = Enum.Material.Neon,
+			})
+			task.delay(Util.Rand(0, 1.1), function()
+				if not bar.Parent then return end
+				local fallTo = math.max(bar.Position.Y - Util.Rand(4, 9), ctx.Ground.Y + len / 2)
+				Util.Tween(bar, Util.Rand(0.8, 1.4), {
+					CFrame = CFrame.new(bar.Position.X, fallTo, bar.Position.Z),
+					Transparency = 1,
+				}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+			end)
+		end
+		task.delay(Util.Rand(0, 1), function()
+			if part.Parent then Util.FadeOut(part, 0.5) end
+		end)
+	end
+end, 5)
+
+-- 24) BUBBLE POP -----------------------------------------------------
+AddEffect("Bubble Pop", "Trapped in a bubble that floats up and pops.", function(ctx)
+	local c = ctx.Center
+	local blue = Color3.fromRGB(170, 225, 255)
+	local diameter = math.max(ctx.Size.X, ctx.Size.Y, ctx.Size.Z) * 1.15
+	local bubble = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(0.5, 0.5, 0.5),
+		CFrame = CFrame.new(c),
+		Color = blue,
+		Material = Enum.Material.Glass,
+		Transparency = 0.6,
+	})
+	Util.Tween(bubble, 0.4, { Size = Vector3.new(diameter, diameter, diameter) }, Enum.EasingStyle.Back)
+	task.wait(0.45)
+	if not ctx.Folder.Parent then return end
+
+	local rise, riseTime = 9, 1.8
+	Util.Tween(bubble, riseTime, { CFrame = bubble.CFrame + Vector3.new(0, rise, 0) },
+		Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+	for _, p in ipairs(ctx.Parts) do
+		Util.Tween(p, riseTime, { CFrame = p.CFrame + Vector3.new(0, rise, 0) },
+			Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+	end
+	task.wait(riseTime)
+	if not ctx.Folder.Parent then return end
+
+	local top = c + Vector3.new(0, rise, 0)
+	bubble:Destroy()
+	Util.Flash(ctx.Folder, top, blue, 5, 20, 0.3)
+	local items = {}
+	for _ = 1, 40 do
+		local s = Util.Rand(0.25, 0.6)
+		local drop = Util.NewPart(ctx.Folder, {
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(s, s, s),
+			CFrame = CFrame.new(top + Util.RandomDirection() * (diameter / 2)),
+			Color = blue,
+			Material = Enum.Material.Glass,
+			Transparency = 0.3,
+		})
+		table.insert(items, {
+			Part = drop,
+			Velocity = outwardFrom(drop.Position, top) * Util.Rand(6, 16) + Vector3.new(0, Util.Rand(0, 6), 0),
+			Radius = s / 2,
+		})
+	end
+	for _, p in ipairs(ctx.Parts) do
+		table.insert(items, {
+			Part = p,
+			Velocity = outwardFrom(p.Position, top) * Util.Rand(2, 6),
+			Spin = Util.RandomDirection() * Util.Rand(1, 4),
+		})
+	end
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 3.2, FadeAfter = 2, FadeTime = 1, Bounce = 0.3 })
+end, 7)
+
+-- 25) GOLDEN TOUCH ---------------------------------------------------
+AddEffect("Golden Touch", "Turns to solid gold, then bursts into coins.", function(ctx)
+	local gold = Color3.fromRGB(255, 200, 40)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, gold, Enum.Material.Metal, 0.8, 0)
+	Util.Flash(ctx.Folder, ctx.Center, gold, 5, 20, 1)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), gold, 10, 0.8)
+	task.wait(1.3)
+	if not ctx.Folder.Parent then return end
+
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		for _ = 1, 4 do
+			local d = Util.Rand(0.6, 0.9)
+			local coin = Util.NewPart(ctx.Folder, {
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(0.12, d, d),
+				CFrame = CFrame.new(Util.PointInPart(part))
+					* CFrame.Angles(Util.Rand(0, 6), Util.Rand(0, 6), Util.Rand(0, 6)),
+				Color = gold,
+				Material = Enum.Material.Metal,
+			})
+			table.insert(items, {
+				Part = coin,
+				Velocity = outwardFrom(coin.Position, ctx.Center) * Util.Rand(8, 22)
+					+ Vector3.new(0, Util.Rand(14, 30), 0),
+				Spin = Util.RandomDirection() * Util.Rand(8, 20),
+				Radius = d / 2,
+			})
+		end
+		Util.Hide(part)
+	end
+	Util.Flash(ctx.Folder, ctx.Center, gold, 8, 24, 0.4)
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 4.5, FadeAfter = 3.3, FadeTime = 1.1, Bounce = 0.45 })
+end, 7)
+
+-- 26) SOUL ORB -------------------------------------------------------
+AddEffect("Soul Orb", "Condenses into a glowing orb that shoots into the sky.", function(ctx)
+	local c = ctx.Center
+	local glow = Color3.fromRGB(150, 255, 220)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, glow, Enum.Material.Neon, 0.3, 0.3)
+	task.wait(0.3)
+	if not ctx.Folder.Parent then return end
+
+	local orb = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(0.3, 0.3, 0.3),
+		CFrame = CFrame.new(c),
+		Color = glow,
+		Material = Enum.Material.Neon,
+	})
+	Util.Tween(orb, 0.7, { Size = Vector3.new(2.2, 2.2, 2.2) }, Enum.EasingStyle.Back)
+	for _, p in ipairs(ctx.Parts) do
+		Util.Tween(p, 0.7, { CFrame = CFrame.new(c), Size = p.Size * 0.2 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	end
+	task.wait(0.75)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do Util.Hide(p) end
+
+	Util.Flash(ctx.Folder, c, glow, 6, 22, 0.8)
+	Util.Tween(orb, 0.25, { Size = Vector3.new(3, 3, 3) }, Enum.EasingStyle.Sine)
+	task.wait(0.3)
+
+	local rise = ctx.IsPreview and 14 or 55
+	Util.Tween(orb, 0.9, {
+		CFrame = CFrame.new(c + Vector3.new(0, rise, 0)),
+		Size = Vector3.new(0.6, 0.6, 0.6),
+	}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	local launched = os.clock()
+	while ctx.Folder.Parent and os.clock() - launched < 0.9 do
+		local spark = Util.NewPart(ctx.Folder, {
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(1, 1, 1) * Util.Rand(0.6, 1.1),
+			CFrame = CFrame.new(orb.Position),
+			Color = glow,
+			Material = Enum.Material.Neon,
+			Transparency = 0.2,
+		})
+		Util.Tween(spark, 0.5, { Size = Vector3.new(0.05, 0.05, 0.05), Transparency = 1 })
+		task.wait(0.04)
+	end
+	if orb.Parent then Util.Tween(orb, 0.2, { Transparency = 1 }) end
+end, 4)
+
+-- 27) PANCAKE --------------------------------------------------------
+AddEffect("Pancake", "Flattened by an unseen weight.", function(ctx)
+	local c = ctx.Center
+	local gy = ctx.Ground.Y
+	local shadow = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.1, 3, 3),
+		CFrame = CFrame.new(ctx.Ground.X, gy + 0.08, ctx.Ground.Z) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.new(0, 0, 0),
+		Transparency = 0.6,
+	})
+	Util.Tween(shadow, 0.5, { Size = Vector3.new(0.1, 8, 8), Transparency = 0.25 },
+		Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	task.wait(0.55)
+	if not ctx.Folder.Parent then return end
+
+	for i, p in ipairs(ctx.Parts) do
+		local rel = p.Position - c
+		local s = p.Size
+		Util.Tween(p, 0.12, {
+			CFrame = CFrame.new(c.X + rel.X * 1.7, gy + 0.2 + i * 0.01, c.Z + rel.Z * 1.7),
+			Size = Vector3.new(s.X * 1.6, 0.25, s.Z * 1.6),
+		}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	end
+	task.wait(0.14)
+	local anchor = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(ctx.Ground + Vector3.new(0, 0.5, 0)) })
+	Util.Emit(anchor, 30, Util.SmokeProps(Color3.fromRGB(190, 190, 190), 6))
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), Color3.fromRGB(220, 220, 220), 16, 0.5)
+	Util.Shake(ctx.Parts, 0.3, 0.05)
+	task.wait(1.3)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do Util.FadeOut(p, 0.8) end
+	Util.Tween(shadow, 0.8, { Transparency = 1 })
+end, 4.5)
+
+-- 28) METEOR ---------------------------------------------------------
+AddEffect("Meteor", "A meteor crashes down on top of it.", function(ctx)
+	local c = ctx.Center
+	local orange = Color3.fromRGB(255, 130, 30)
+	local offset = ctx.IsPreview and Vector3.new(-7, 22, 0)
+		or Vector3.new(Util.Rand(-12, 12), 45, Util.Rand(-12, 12))
+
+	local rock = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(5, 5, 5),
+		CFrame = CFrame.new(c + offset),
+		Color = Color3.fromRGB(70, 45, 35),
+		Material = Enum.Material.Slate,
+	})
+	local fire = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(7, 7, 7),
+		CFrame = rock.CFrame,
+		Color = orange,
+		Material = Enum.Material.Neon,
+		Transparency = 0.4,
+	})
+	local trail = Util.SparkProps(orange, 2)
+	trail.Rate = 80
+	trail.Speed = NumberRange.new(2, 6)
+	Util.Emitter(rock, trail)
+	Util.Tween(rock, 0.65, { CFrame = CFrame.new(c) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	Util.Tween(fire, 0.65, { CFrame = CFrame.new(c) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	task.wait(0.65)
+	if not ctx.Folder.Parent then return end
+
+	rock:Destroy()
+	Util.Tween(fire, 0.5, { Size = Vector3.new(16, 16, 16), Transparency = 1 })
+	Util.Flash(ctx.Folder, c, orange, 14, 40, 0.7)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), orange, 34, 0.6)
+
+	local crater = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.12, 11, 11),
+		CFrame = CFrame.new(ctx.Ground + Vector3.new(0, 0.1, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.fromRGB(30, 24, 22),
+		Transparency = 0.1,
+	})
+	task.delay(2.5, function()
+		if crater.Parent then Util.Tween(crater, 1, { Transparency = 1 }) end
+	end)
+	local smoke = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(c) })
+	Util.Emit(smoke, 30, Util.SmokeProps(Color3.fromRGB(60, 60, 60), 8))
+
+	local items = {}
+	for _, p in ipairs(ctx.Parts) do
+		Util.Tween(p, 0.4, { Color = Color3.fromRGB(35, 30, 28) })
+		table.insert(items, {
+			Part = p,
+			Velocity = outwardFrom(p.Position, c) * Util.Rand(25, 50) + Vector3.new(0, Util.Rand(25, 45), 0),
+			Spin = Util.RandomDirection() * Util.Rand(6, 16),
+		})
+	end
+	for _ = 1, 14 do
+		local s = Util.Rand(0.6, 1.4)
+		local g = Util.RandInt(40, 85)
+		local chunk = Util.NewPart(ctx.Folder, {
+			Size = Vector3.new(s, s * 0.8, s),
+			CFrame = CFrame.new(c + Util.RandomDirection() * 0.5)
+				* CFrame.Angles(Util.Rand(0, 6), Util.Rand(0, 6), Util.Rand(0, 6)),
+			Color = Color3.fromRGB(g, g - 5, g - 10),
+			Material = Enum.Material.Slate,
+		})
+		table.insert(items, {
+			Part = chunk,
+			Velocity = Util.RandomHorizontal() * Util.Rand(12, 34) + Vector3.new(0, Util.Rand(20, 40), 0),
+			Spin = Util.RandomDirection() * Util.Rand(5, 14),
+		})
+	end
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 4.5, FadeAfter = 3.2, FadeTime = 1.1, Bounce = 0.3 })
+end, 7)
+
+-- 29) INK SPLASH -----------------------------------------------------
+AddEffect("Ink Splash", "Turns to black ink and bursts apart.", function(ctx)
+	local ink = Color3.fromRGB(12, 12, 16)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, ink, Enum.Material.Glass, 0.5, 0)
+	Util.Shake(ctx.Parts, 0.7, 0.1)
+	task.wait(0.75)
+	if not ctx.Folder.Parent then return end
+
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		for _ = 1, 5 do
+			local s = Util.Rand(0.4, 1.1)
+			local blob = Util.NewPart(ctx.Folder, {
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(s, s * Util.Rand(0.7, 1), s),
+				CFrame = CFrame.new(Util.PointInPart(part)),
+				Color = ink,
+				Material = Enum.Material.Glass,
+			})
+			table.insert(items, {
+				Part = blob,
+				Velocity = outwardFrom(blob.Position, ctx.Center) * Util.Rand(12, 30)
+					+ Vector3.new(0, Util.Rand(8, 22), 0),
+				Radius = s / 2,
+			})
+		end
+		Util.Hide(part)
+	end
+
+	local puddle = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.12, 1, 1),
+		CFrame = CFrame.new(ctx.Ground + Vector3.new(0, 0.08, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = ink,
+	})
+	Util.Tween(puddle, 0.6, { Size = Vector3.new(0.12, 9, 9) }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	task.delay(2.5, function()
+		if puddle.Parent then Util.Tween(puddle, 1, { Transparency = 1 }) end
+	end)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), Color3.fromRGB(90, 90, 100), 14, 0.5)
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 3.5, FadeAfter = 2.4, FadeTime = 1, Bounce = 0.15 })
+end, 6)
+
+-- 30) WHIRLWIND ------------------------------------------------------
+AddEffect("Whirlwind", "Caught in a tornado and flung into the sky.", function(ctx)
+	local c = ctx.Center
+	Util.StripTextures(ctx.Ghost, true)
+
+	local items, parts, cfs = {}, {}, {}
+	for _, p in ipairs(ctx.Parts) do
+		local rel = p.Position - c
+		table.insert(items, {
+			Part = p,
+			Streak = false,
+			Radius = Vector3.new(rel.X, 0, rel.Z).Magnitude + 0.5,
+			Angle = math.atan2(rel.Z, rel.X),
+			Height = rel.Y,
+			Rot = p.CFrame.Rotation,
+			Speed = Util.Rand(8, 12),
+		})
+	end
+	for _ = 1, 26 do
+		local streak = Util.NewPart(ctx.Folder, {
+			Size = Vector3.new(Util.Rand(1.2, 2.6), 0.08, 0.08),
+			Color = Color3.new(1, 1, 1),
+			Material = Enum.Material.Neon,
+			Transparency = 0.35,
+		})
+		table.insert(items, {
+			Part = streak,
+			Streak = true,
+			Radius = Util.Rand(1.5, 4),
+			Angle = Util.Rand(0, 6.28),
+			Height = Util.Rand(-2, 5),
+			Speed = Util.Rand(10, 16),
+		})
+	end
+	for i, it in ipairs(items) do
+		parts[i] = it.Part
+		cfs[i] = it.Part.CFrame
+	end
+
+	local duration = 2.4
+	local start = os.clock()
+	while ctx.Folder.Parent do
+		local t = (os.clock() - start) / duration
+		if t >= 1 then break end
+		local fade = math.clamp((t - 0.65) / 0.35, 0, 1)
+		for i, it in ipairs(items) do
+			local ang = it.Angle + t * it.Speed
+			if it.Streak then
+				local r = it.Radius + t * 3
+				local pos = c + Vector3.new(math.cos(ang) * r, it.Height + t * 8, math.sin(ang) * r)
+				cfs[i] = CFrame.new(pos) * CFrame.Angles(0, -(ang + math.pi / 2), 0)
+				it.Part.Transparency = 0.35 + 0.65 * fade
+			else
+				local r = it.Radius + t * 5
+				local pos = c + Vector3.new(math.cos(ang) * r, it.Height + t * t * 16, math.sin(ang) * r)
+				cfs[i] = CFrame.new(pos) * it.Rot * CFrame.Angles(t * 10, t * 13, 0)
+				it.Part.Transparency = fade
+			end
+		end
+		Util.Move(parts, cfs)
+		RunService.Heartbeat:Wait()
+	end
+	for _, it in ipairs(items) do
+		if it.Part.Parent then it.Part.Transparency = 1 end
+	end
+end, 4)
+
+-- 31) CRYSTALLIZE ----------------------------------------------------
+AddEffect("Crystallize", "Turns to crystal, sprouts spikes, then shatters.", function(ctx)
+	local purple = Color3.fromRGB(175, 90, 255)
+	local c = ctx.Center
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, purple, Enum.Material.Glass, 0.5, 0.25)
+
+	local spikes = {}
+	for _ = 1, 22 do
+		local part = ctx.Parts[Util.RandInt(1, #ctx.Parts)]
+		local origin = Util.PointInPart(part)
+		local dir = outwardFrom(origin, c)
+		dir = (dir + Util.RandomDirection() * 0.5).Unit
+		local up = (math.abs(dir.Y) > 0.95) and Vector3.xAxis or Vector3.yAxis
+		local len = Util.Rand(1.6, 4.2)
+		local w = Util.Rand(0.3, 0.6)
+		local spike = Util.NewPart(ctx.Folder, {
+			Size = Vector3.new(w, w, 0.1),
+			CFrame = CFrame.lookAt(origin, origin + dir, up) * CFrame.new(0, 0, -0.05),
+			Color = purple:Lerp(Color3.new(1, 1, 1), Util.Rand(0, 0.5)),
+			Material = Enum.Material.Glass,
+			Transparency = 0.15,
+		})
+		table.insert(spikes, { Part = spike, Dir = dir })
+		task.delay(Util.Rand(0, 0.5), function()
+			if not spike.Parent then return end
+			Util.Tween(spike, 0.35, {
+				Size = Vector3.new(w, w, len),
+				CFrame = CFrame.lookAt(origin, origin + dir, up) * CFrame.new(0, 0, -len / 2),
+			})
+		end)
+	end
+
+	task.wait(0.9)
+	if not ctx.Folder.Parent then return end
+	Util.Shake(ctx.Parts, 0.5, 0.06)
+	task.wait(0.55)
+	if not ctx.Folder.Parent then return end
+
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		for _, it in ipairs(Util.MakeShards(ctx.Folder, part, 4, {
+			Color = function() return purple:Lerp(Color3.new(1, 1, 1), Util.Rand(0, 0.5)) end,
+			Material = Enum.Material.Glass,
+			Transparency = 0.1,
+			Origin = c,
+		})) do
+			table.insert(items, it)
+		end
+		Util.Hide(part)
+	end
+	for _, s in ipairs(spikes) do
+		table.insert(items, {
+			Part = s.Part,
+			Velocity = s.Dir * Util.Rand(10, 25) + Vector3.new(0, Util.Rand(5, 15), 0),
+			Spin = Util.RandomDirection() * Util.Rand(4, 12),
+		})
+	end
+	Util.Flash(ctx.Folder, c, purple, 8, 24, 0.5)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), purple, 18, 0.5)
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 4, FadeAfter = 2.8, FadeTime = 1.1 })
+end, 7)
+
+-- 32) BAT SWARM ------------------------------------------------------
+AddEffect("Bat Swarm", "Bursts into a swarm of bats.", function(ctx)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Flash(ctx.Folder, ctx.Center, Color3.fromRGB(120, 60, 160), 5, 20, 0.4)
+	runSwarm(ctx, {
+		Colors = { Color3.fromRGB(15, 15, 18), Color3.fromRGB(35, 30, 40), Color3.fromRGB(60, 20, 30) },
+		Count = 45,
+		Speed = 12,
+		Size = Vector3.new(1.1, 0.06, 0.45),
+		Flap = 28,
+		Duration = 3,
+	})
+end, 5)
+
+-- 33) BUTTERFLIES ----------------------------------------------------
+AddEffect("Butterflies", "Turns into a cloud of butterflies.", function(ctx)
+	Util.StripTextures(ctx.Ghost, true)
+	local colors = {}
+	for i = 1, 6 do
+		colors[i] = Color3.fromHSV((i - 1) / 6 + Util.Rand(0, 0.05), 0.65, 1)
+	end
+	Util.Flash(ctx.Folder, ctx.Center, Color3.fromRGB(255, 240, 220), 5, 20, 0.5)
+	runSwarm(ctx, {
+		Colors = colors,
+		Count = 40,
+		Speed = 5,
+		Size = Vector3.new(0.9, 0.05, 0.6),
+		Flap = 14,
+		Duration = 4,
+		Material = Enum.Material.Neon,
+	})
+end, 6)
+
+-- 34) FIREWORKS ------------------------------------------------------
+AddEffect("Fireworks", "Launches like a rocket and bursts into colors.", function(ctx)
+	local c = ctx.Center
+	local warm = Color3.fromRGB(255, 235, 170)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, warm, Enum.Material.Neon, 0.3)
+
+	local rocket = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(0.3, 0.3, 0.3),
+		CFrame = CFrame.new(c),
+		Color = warm,
+		Material = Enum.Material.Neon,
+	})
+	Util.Tween(rocket, 0.7, { Size = Vector3.new(1.3, 1.3, 1.3) })
+	for _, p in ipairs(ctx.Parts) do
+		Util.Tween(p, 0.7, { CFrame = CFrame.new(c), Size = p.Size * 0.15 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	end
+	task.wait(0.75)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do Util.Hide(p) end
+
+	local rise = ctx.IsPreview and 5 or 24
+	local top = c + Vector3.new(0, rise, 0)
+	Util.Tween(rocket, 0.8, { CFrame = CFrame.new(top) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	local launched = os.clock()
+	while ctx.Folder.Parent and os.clock() - launched < 0.8 do
+		local spark = Util.NewPart(ctx.Folder, {
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(0.5, 0.5, 0.5),
+			CFrame = CFrame.new(rocket.Position),
+			Color = Color3.fromRGB(255, 160, 60),
+			Material = Enum.Material.Neon,
+		})
+		Util.Tween(spark, 0.4, { Size = Vector3.new(0.05, 0.05, 0.05), Transparency = 1 })
+		task.wait(0.03)
+	end
+	if not ctx.Folder.Parent then return end
+	rocket:Destroy()
+
+	local scale = ctx.IsPreview and 0.45 or 1
+	local hue = Util.Rand(0, 1)
+	Util.Flash(ctx.Folder, top, warm, 10, 40, 0.5)
+	local items = {}
+	for _ = 1, 80 do
+		local s = Util.Rand(0.2, 0.4)
+		local spark = Util.NewPart(ctx.Folder, {
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(s, s, s),
+			CFrame = CFrame.new(top),
+			Color = Color3.fromHSV((hue + Util.Rand(-0.08, 0.08)) % 1, 0.85, 1),
+			Material = Enum.Material.Neon,
+		})
+		table.insert(items, {
+			Part = spark,
+			Velocity = Util.RandomDirection() * Util.Rand(12, 24) * scale,
+			Radius = s / 2,
+		})
+	end
+	Util.Ballistic(items, {
+		GroundY = ctx.Ground.Y, Gravity = 14, Drag = 1.1,
+		Duration = 2.8, FadeAfter = 1.6, FadeTime = 1,
+	})
+end, 5)
+
+-- 35) HOLOGRAM -------------------------------------------------------
+AddEffect("Hologram", "Scanned, glitched, then deleted.", function(ctx)
+	local cyan = Color3.fromRGB(80, 220, 255)
+	local c = ctx.Center
+	local gy = ctx.Ground.Y
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, cyan, Enum.Material.Neon, 0.3, 0.45)
+
+	local scan = Util.NewPart(ctx.Folder, {
+		Size = Vector3.new(5, 0.12, 3.5),
+		CFrame = CFrame.new(c.X, gy, c.Z),
+		Color = cyan,
+		Material = Enum.Material.Neon,
+		Transparency = 0.2,
+	})
+	local topY = gy + ctx.Height + 0.3
+	task.wait(0.35)
+	Util.Tween(scan, 0.7, { CFrame = CFrame.new(c.X, topY, c.Z) }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+	task.wait(0.75)
+	Util.Tween(scan, 0.7, { CFrame = CFrame.new(c.X, gy, c.Z) }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+	task.wait(0.75)
+	if not ctx.Folder.Parent then return end
+
+	for i = 1, 6 do
+		for _, p in ipairs(ctx.Parts) do
+			p.Transparency = (i % 2 == 0) and 0.45 or 0.9
+		end
+		task.wait(0.06)
+	end
+	if not ctx.Folder.Parent then return end
+
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		for _, it in ipairs(Util.MakeShards(ctx.Folder, part, 3, {
+			Color = cyan, Material = Enum.Material.Neon, MinSize = 0.15, MaxSize = 0.3,
+		})) do
+			it.Velocity = Vector3.new(Util.Rand(-1, 1), Util.Rand(3, 8), Util.Rand(-1, 1))
+			table.insert(items, it)
+		end
+		Util.Hide(part)
+	end
+	Util.Tween(scan, 0.3, { Transparency = 1 })
+	Util.Flash(ctx.Folder, c, cyan, 6, 20, 0.4)
+	Util.Ballistic(items, { Gravity = -4, Duration = 2.4, FadeAfter = 1.2, FadeTime = 1 })
+end, 6)
+
+-- 36) SHADOW PORTAL --------------------------------------------------
+AddEffect("Shadow Portal", "Pulled into a hole of darkness.", function(ctx)
+	local gp = ctx.Ground + Vector3.new(0, 0.12, 0)
+	local purple = Color3.fromRGB(150, 70, 255)
+
+	local rim = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.12, 1, 1),
+		CFrame = CFrame.new(gp - Vector3.new(0, 0.03, 0)) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = purple,
+		Material = Enum.Material.Neon,
+	})
+	local portal = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.15, 1, 1),
+		CFrame = CFrame.new(gp) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = Color3.new(0, 0, 0),
+	})
+	Util.Tween(rim, 0.5, { Size = Vector3.new(0.12, 8.6, 8.6) }, Enum.EasingStyle.Back)
+	Util.Tween(portal, 0.5, { Size = Vector3.new(0.15, 7.2, 7.2) }, Enum.EasingStyle.Back)
+	task.wait(0.55)
+	if not ctx.Folder.Parent then return end
+
+	for _, p in ipairs(ctx.Parts) do
+		Util.Tween(p, 1.1, {
+			CFrame = (p.CFrame + Vector3.new(0, -(ctx.Height + 2), 0)) * CFrame.Angles(0, Util.Rand(-3, 3), 0),
+			Size = p.Size * 0.4,
+		}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	end
+	task.wait(1.2)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do Util.Hide(p) end
+	Util.Tween(rim, 0.4, { Size = Vector3.new(0.12, 0.2, 0.2), Transparency = 1 })
+	Util.Tween(portal, 0.4, { Size = Vector3.new(0.15, 0.2, 0.2), Transparency = 1 })
+end, 4)
+
+-- 37) SAND COLLAPSE --------------------------------------------------
+AddEffect("Sand Collapse", "Turns to sand and pours away from the top down.", function(ctx)
+	local sand = Color3.fromRGB(222, 190, 130)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, sand, Enum.Material.Sand, 0.6, 0)
+	Util.Shake(ctx.Parts, 0.5, 0.05)
+	task.wait(0.7)
+	if not ctx.Folder.Parent then return end
+
+	local minY, maxY = math.huge, -math.huge
+	for _, p in ipairs(ctx.Parts) do
+		minY = math.min(minY, p.Position.Y)
+		maxY = math.max(maxY, p.Position.Y)
+	end
+	local span = math.max(maxY - minY, 0.1)
+
+	for _, part in ipairs(ctx.Parts) do
+		local delay = (maxY - part.Position.Y) / span * 0.9
+		local grains = {}
+		for _ = 1, 14 do
+			local s = Util.Rand(0.22, 0.38)
+			local shade = Util.RandInt(-18, 18)
+			local grain = Util.NewPart(ctx.Folder, {
+				Size = Vector3.new(s, s, s),
+				CFrame = CFrame.new(Util.PointInPart(part))
+					* CFrame.Angles(Util.Rand(0, 6), Util.Rand(0, 6), Util.Rand(0, 6)),
+				Color = Color3.fromRGB(222 + shade, 190 + shade, 130 + shade),
+				Material = Enum.Material.Sand,
+			})
+			table.insert(grains, {
+				Part = grain,
+				Velocity = Util.RandomHorizontal() * Util.Rand(0.5, 3) + Vector3.new(0, Util.Rand(-1, 2), 0),
+				Spin = Util.RandomDirection() * Util.Rand(1, 4),
+				Radius = s / 2,
+			})
+		end
+		task.delay(delay, function()
+			if not part.Parent then return end
+			Util.FadeOut(part, 0.4)
+			Util.Ballistic(grains, {
+				GroundY = ctx.Ground.Y, Gravity = 70, Bounce = 0.05,
+				Duration = 3, FadeAfter = 2, FadeTime = 0.9,
+			})
+		end)
+	end
+end, 6)
+
+-- 38) MAGMA BURST ----------------------------------------------------
+AddEffect("Magma Burst", "Overheats into molten rock, then erupts.", function(ctx)
+	local lava = Color3.fromRGB(255, 90, 20)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, Color3.fromRGB(45, 35, 32), Enum.Material.Slate, 0.4, 0)
+	task.wait(0.5)
+	if not ctx.Folder.Parent then return end
+
+	Util.Recolor(ctx.Parts, lava, Enum.Material.Neon)
+	Util.Flash(ctx.Folder, ctx.Center, lava, 6, 24, 1)
+	Util.Shake(ctx.Parts, 1, 0.1)
+	task.wait(1.1)
+	if not ctx.Folder.Parent then return end
+
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		for _, it in ipairs(Util.MakeShards(ctx.Folder, part, 3, {
+			Color = lava, Material = Enum.Material.Neon,
+			MinSize = 0.3, MaxSize = 0.7, MinSpeed = 18, MaxSpeed = 42, Origin = ctx.Center,
+		})) do
+			table.insert(items, it)
+		end
+		for _, it in ipairs(Util.MakeShards(ctx.Folder, part, 3, {
+			Color = Color3.fromRGB(50, 40, 36), Material = Enum.Material.Slate,
+			MinSize = 0.4, MaxSize = 0.9, MinSpeed = 12, MaxSpeed = 32, Origin = ctx.Center,
+		})) do
+			table.insert(items, it)
+		end
+		Util.Hide(part)
+	end
+	local anchor = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(ctx.Center) })
+	Util.Emit(anchor, 30, Util.SmokeProps(Color3.fromRGB(60, 50, 45), 7))
+	Util.Flash(ctx.Folder, ctx.Center, lava, 12, 34, 0.6)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), lava, 26, 0.6)
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 4.2, FadeAfter = 3, FadeTime = 1.1, Bounce = 0.3 })
+end, 7)
+
+-- 39) LASER ----------------------------------------------------------
+AddEffect("Laser", "Vaporized by a giant beam.", function(ctx)
+	local c = ctx.Center
+	local dir = ctx.IsPreview and Vector3.xAxis or Util.RandomHorizontal()
+	local color = Color3.fromRGB(255, 70, 90)
+
+	local beam = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(70, 0.3, 0.3),
+		CFrame = CFrame.lookAt(c, c + dir) * CFrame.Angles(0, math.pi / 2, 0),
+		Color = color,
+		Material = Enum.Material.Neon,
+	})
+	Util.Tween(beam, 0.12, { Size = Vector3.new(70, 3.2, 3.2) })
+	Util.Flash(ctx.Folder, c, color, 10, 30, 0.6)
+	Util.Recolor(ctx.Parts, Color3.new(1, 1, 1), Enum.Material.Neon, 0.1)
+	task.wait(0.3)
+	if not ctx.Folder.Parent then return end
+
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		for _, it in ipairs(Util.MakeShards(ctx.Folder, part, 4, {
+			Color = function() return color:Lerp(Color3.new(1, 1, 1), Util.Rand(0, 0.7)) end,
+			Material = Enum.Material.Neon,
+			MinSize = 0.15, MaxSize = 0.35,
+		})) do
+			it.Velocity = dir * Util.Rand(25, 55) + Util.RandomDirection() * 4
+			table.insert(items, it)
+		end
+		Util.Hide(part)
+	end
+	Util.Tween(beam, 0.5, { Size = Vector3.new(70, 0.1, 0.1), Transparency = 1 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	Util.Ballistic(items, {
+		GroundY = ctx.Ground.Y, Gravity = 5, Drag = 0.8,
+		Duration = 2.2, FadeAfter = 1.2, FadeTime = 0.9,
+	})
+end, 4)
+
+-- 40) ARCADE DEATH ---------------------------------------------------
+AddEffect("Arcade Death", "Freezes, hops up, then drops out of the level.", function(ctx)
+	for i = 1, 4 do
+		for _, p in ipairs(ctx.Parts) do
+			p.Transparency = (i % 2 == 0) and 0 or 0.5
+		end
+		task.wait(0.07)
+	end
+	if not ctx.Folder.Parent then return end
+
+	for _, p in ipairs(ctx.Parts) do
+		Util.Tween(p, 0.35, { CFrame = p.CFrame + Vector3.new(0, 5, 0) }, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	end
+	task.wait(0.4)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do
+		Util.Tween(p, 0.9, { CFrame = p.CFrame + Vector3.new(0, -45, 0) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	end
+	task.wait(1)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do Util.Hide(p) end
+end, 3.5)
+
+-- 41) STARLIGHT ------------------------------------------------------
+AddEffect("Starlight", "Turns into stars that drift up into the night.", function(ctx)
+	local navy = Color3.fromRGB(18, 22, 55)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, navy, Enum.Material.Slate, 0.6, 0)
+
+	local stars = {}
+	for _, part in ipairs(ctx.Parts) do
+		for _ = 1, 5 do
+			local s = Util.Rand(0.12, 0.28)
+			table.insert(stars, Util.NewPart(ctx.Folder, {
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.new(s, s, s),
+				CFrame = CFrame.new(surfacePoint(part)),
+				Color = Color3.fromRGB(255, 250, 220),
+				Material = Enum.Material.Neon,
+			}))
+		end
+	end
+	task.wait(1)
+	if not ctx.Folder.Parent then return end
+
+	for _, p in ipairs(ctx.Parts) do Util.FadeOut(p, 1.4) end
+	for _, star in ipairs(stars) do
+		task.delay(Util.Rand(0, 0.8), function()
+			if not star.Parent then return end
+			Util.Tween(star, Util.Rand(2, 3), {
+				CFrame = star.CFrame + Vector3.new(Util.Rand(-3, 3), Util.Rand(8, 16), Util.Rand(-3, 3)),
+				Transparency = 1,
+			}, Enum.EasingStyle.Sine, Enum.EasingDirection.In)
+		end)
+	end
+end, 6)
+
+-- 42) OVERLOAD -------------------------------------------------------
+AddEffect("Overload", "Crackles with electricity until it detonates.", function(ctx)
+	local blue = Color3.fromRGB(110, 190, 255)
+	Util.StripTextures(ctx.Ghost, true)
+	Util.Recolor(ctx.Parts, blue, Enum.Material.Neon, 0.3, 0.2)
+	Util.Shake(ctx.Parts, 1.3, 0.12)
+
+	local start = os.clock()
+	while ctx.Folder.Parent and os.clock() - start < 1.3 do
+		for _ = 1, 2 do
+			local a = Util.PointInPart(ctx.Parts[Util.RandInt(1, #ctx.Parts)])
+			local b = Util.PointInPart(ctx.Parts[Util.RandInt(1, #ctx.Parts)]) + Util.RandomDirection() * 2
+			for _, bolt in ipairs(Util.Lightning(ctx.Folder, a, b, blue, 0.12, 4)) do
+				Debris:AddItem(bolt, 0.07)
+			end
+		end
+		task.wait(0.05)
+	end
+	if not ctx.Folder.Parent then return end
+
+	local items = {}
+	for _, part in ipairs(ctx.Parts) do
+		for _, it in ipairs(Util.MakeShards(ctx.Folder, part, 4, {
+			Color = function() return blue:Lerp(Color3.new(1, 1, 1), Util.Rand(0, 0.6)) end,
+			Material = Enum.Material.Neon,
+			MinSize = 0.2, MaxSize = 0.5, MinSpeed = 20, MaxSpeed = 45, Origin = ctx.Center,
+		})) do
+			table.insert(items, it)
+		end
+		Util.Hide(part)
+	end
+	Util.Flash(ctx.Folder, ctx.Center, blue, 12, 36, 0.5)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), blue, 26, 0.5)
+	Util.Ballistic(items, { GroundY = ctx.Ground.Y, Duration = 3.5, FadeAfter = 2.3, FadeTime = 1, Bounce = 0.35 })
+end, 6)
+
+-- 43) ABDUCTION ------------------------------------------------------
+AddEffect("Abduction", "Beamed up into a flying saucer.", function(ctx)
+	local c = ctx.Center
+	local gy = ctx.Ground.Y
+	local topY = c.Y + (ctx.IsPreview and 6 or 28)
+	local green = Color3.fromRGB(150, 255, 190)
+	local tilt = CFrame.Angles(0, 0, math.rad(90))
+
+	local ufo = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.9, 7, 7),
+		CFrame = CFrame.new(c.X, topY + 20, c.Z) * tilt,
+		Color = Color3.fromRGB(150, 155, 165),
+		Material = Enum.Material.Metal,
+	})
+	local dome = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(3.6, 3.6, 3.6),
+		CFrame = CFrame.new(c.X, topY + 20.6, c.Z),
+		Color = green,
+		Material = Enum.Material.Neon,
+		Transparency = 0.35,
+	})
+	Util.Tween(ufo, 0.5, { CFrame = CFrame.new(c.X, topY, c.Z) * tilt })
+	Util.Tween(dome, 0.5, { CFrame = CFrame.new(c.X, topY + 0.6, c.Z) })
+	task.wait(0.55)
+	if not ctx.Folder.Parent then return end
+
+	local height = topY - gy
+	local beam = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(height, 0.5, 0.5),
+		CFrame = CFrame.new(c.X, gy + height / 2, c.Z) * tilt,
+		Color = green,
+		Material = Enum.Material.Neon,
+		Transparency = 0.7,
+	})
+	Util.Tween(beam, 0.4, { Size = Vector3.new(height, 6, 6), Transparency = 0.55 })
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), green, 9, 1)
+	task.wait(0.3)
+
+	local lift = topY - c.Y - 0.6
+	for _, p in ipairs(ctx.Parts) do
+		Util.Tween(p, 1.6, {
+			CFrame = p.CFrame * CFrame.Angles(0, Util.Rand(-4, 4), 0) + Vector3.new(0, lift, 0),
+		}, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+	end
+	task.wait(1.5)
+	if not ctx.Folder.Parent then return end
+	for _, p in ipairs(ctx.Parts) do Util.FadeOut(p, 0.3) end
+	Util.Flash(ctx.Folder, Vector3.new(c.X, topY, c.Z), green, 8, 24, 0.5)
+	task.wait(0.3)
+	Util.Tween(beam, 0.3, { Size = Vector3.new(height, 0.2, 0.2), Transparency = 1 })
+	Util.Tween(ufo, 0.6, { CFrame = CFrame.new(c.X + 40, topY + 30, c.Z) * tilt }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	Util.Tween(dome, 0.6, { CFrame = CFrame.new(c.X + 40, topY + 30.6, c.Z) }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+end, 5.5)
+
+-- 44) PUNT -----------------------------------------------------------
+AddEffect("Punt", "Booted into the distance with a twinkle.", function(ctx)
+	local c = ctx.Center
+	local dir = ctx.IsPreview and Vector3.xAxis or Util.RandomHorizontal()
+	local vel = dir * 55 + Vector3.new(0, 48, 0)
+	local gravity = 45
+	local axis = Util.RandomDirection()
+
+	local base, cfs = {}, {}
+	for i, p in ipairs(ctx.Parts) do base[i] = p.CFrame end
+	Util.Flash(ctx.Folder, c, Color3.new(1, 1, 1), 6, 22, 0.3)
+	Util.Shockwave(ctx.Folder, ctx.Ground + Vector3.new(0, 0.2, 0), Color3.fromRGB(230, 230, 230), 12, 0.4)
+
+	local duration = 2
+	local start = os.clock()
+	while ctx.Folder.Parent do
+		local t = os.clock() - start
+		if t >= duration then break end
+		local offset = vel * t - Vector3.new(0, 0.5 * gravity * t * t, 0)
+		local rot = CFrame.new(c + offset) * CFrame.fromAxisAngle(axis, t * 9) * CFrame.new(-c)
+		for i = 1, #ctx.Parts do
+			cfs[i] = rot * base[i]
+		end
+		Util.Move(ctx.Parts, cfs)
+		RunService.Heartbeat:Wait()
+	end
+	if not ctx.Folder.Parent then return end
+
+	local landing = c + vel * duration - Vector3.new(0, 0.5 * gravity * duration * duration, 0)
+	for _, p in ipairs(ctx.Parts) do Util.Hide(p) end
+	local star = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(0.5, 0.5, 0.5),
+		CFrame = CFrame.new(landing),
+		Color = Color3.new(1, 1, 1),
+		Material = Enum.Material.Neon,
+	})
+	Util.Tween(star, 0.5, { Size = Vector3.new(3.5, 3.5, 3.5), Transparency = 1 }, Enum.EasingStyle.Back)
+	for k = 0, 1 do
+		local bar = Util.NewPart(ctx.Folder, {
+			Size = Vector3.new(0.5, 0.2, 0.2),
+			CFrame = CFrame.new(landing) * CFrame.Angles(0, 0, k * math.pi / 2),
+			Color = Color3.new(1, 1, 1),
+			Material = Enum.Material.Neon,
+		})
+		Util.Tween(bar, 0.5, { Size = Vector3.new(8, 0.2, 0.2), Transparency = 1 })
+	end
+	Util.Flash(ctx.Folder, landing, Color3.new(1, 1, 1), 10, 40, 0.5)
+end, 4)
+
+-- 45) SUBSTITUTION ---------------------------------------------------
+AddEffect("Substitution", "Poof! It was a log all along.", function(ctx)
+	local c = ctx.Center
+	local gy = ctx.Ground.Y
+	for _, p in ipairs(ctx.Parts) do Util.Hide(p) end
+
+	for _ = 1, 14 do
+		local s = Util.Rand(1.5, 2.5)
+		local puff = Util.NewPart(ctx.Folder, {
+			Shape = Enum.PartType.Ball,
+			Size = Vector3.new(s, s, s),
+			CFrame = CFrame.new(c + Util.RandomDirection() * Util.Rand(0, 1.8)),
+			Color = Color3.fromRGB(235, 235, 235),
+			Transparency = 0.1,
+		})
+		local grow = s * Util.Rand(2.2, 3.5)
+		Util.Tween(puff, Util.Rand(0.7, 1.2), {
+			Size = Vector3.new(grow, grow, grow),
+			Transparency = 1,
+			CFrame = puff.CFrame + Util.RandomDirection() * 2 + Vector3.new(0, 1.5, 0),
+		})
+	end
+	local smoke = Util.NewPart(ctx.Folder, { Transparency = 1, CFrame = CFrame.new(c) })
+	Util.Emit(smoke, 30, Util.SmokeProps(Color3.fromRGB(230, 230, 230), 7))
+
+	local len = math.max(ctx.Height * 0.85, 3)
+	local standing = CFrame.Angles(0, 0, math.rad(90))
+	local log = Util.NewPart(ctx.Folder, {
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(len, 1.4, 1.4),
+		CFrame = CFrame.new(c.X, gy + len / 2 + 2.5, c.Z) * standing,
+		Color = Color3.fromRGB(121, 85, 52),
+		Material = Enum.Material.Wood,
+	})
+	Util.Tween(log, 0.3, { CFrame = CFrame.new(c.X, gy + len / 2, c.Z) * standing }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	task.wait(0.9)
+	if not ctx.Folder.Parent then return end
+
+	Util.Tween(log, 0.5, { CFrame = CFrame.new(c.X, gy + 0.7, c.Z) }, Enum.EasingStyle.Bounce, Enum.EasingDirection.Out)
+	task.wait(1.4)
+	if not ctx.Folder.Parent then return end
+	Util.Tween(log, 0.6, { Transparency = 1 })
+end, 4.5)
+
+----------------------------------------------------------------------
+-- ENGINE  (you normally don't need to edit anything below this line)
+----------------------------------------------------------------------
+local function trySet(inst, prop, value)
+	pcall(function() inst[prop] = value end)
+end
+
+-- Builds an inert, anchored copy of a character model (works for R6 and R15).
+local function makeGhost(model, parent)
+	local ghost
+	pcall(function()
+		local wasArchivable = model.Archivable
+		model.Archivable = true
+		ghost = model:Clone()
+		model.Archivable = wasArchivable
+	end)
+
+	if not ghost then -- fallback: copy part by part
+		ghost = Instance.new("Model")
+		for _, d in ipairs(model:GetDescendants()) do
+			if d:IsA("BasePart") then
+				pcall(function()
+					local wasArchivable = d.Archivable
+					d.Archivable = true
+					local copy = d:Clone()
+					d.Archivable = wasArchivable
+					if copy then copy.Parent = ghost end
+				end)
+			end
+		end
+	end
+
+	ghost.Name = "Ghost"
+	for _, d in ipairs(ghost:GetDescendants()) do
+		if d:IsA("LuaSourceContainer") or d:IsA("JointInstance") or d:IsA("Constraint")
+			or d:IsA("WeldConstraint") or d:IsA("Sound") or d:IsA("ForceField")
+			or d:IsA("BillboardGui") or d:IsA("ParticleEmitter") or d:IsA("Fire")
+			or d:IsA("Smoke") or d:IsA("Sparkles") or d:IsA("Trail") or d:IsA("Beam")
+			or d:IsA("Highlight") or d:IsA("Animator") or d:IsA("BodyMover") then
+			d:Destroy()
+		end
+	end
+	local root = ghost:FindFirstChild("HumanoidRootPart")
+	if root then root:Destroy() end
+
+	for _, d in ipairs(ghost:GetDescendants()) do
+		if d:IsA("BasePart") then
+			d.Anchored = true
+			d.CanCollide = false
+			d.CanTouch = false
+			d.CanQuery = false
+		elseif d:IsA("Humanoid") then
+			trySet(d, "BreakJointsOnDeath", false)
+			trySet(d, "RequiresNeck", false)
+			trySet(d, "DisplayDistanceType", Enum.HumanoidDisplayDistanceType.None)
+			trySet(d, "HealthDisplayType", Enum.HumanoidHealthDisplayType.AlwaysOff)
+			trySet(d, "EvaluateStateMachine", false)
+		end
+	end
+
+	ghost.Parent = parent
+	return ghost
+end
+
+-- Hiding / restoring the real body
+local hiddenModels = {}
+
+local function hideModel(model)
+	if hiddenModels[model] then return end
+	local isLocal = (model == LocalPlayer.Character)
+	local undo = {}
+	local function remember(inst, prop, newValue)
+		local old = inst[prop]
+		inst[prop] = newValue
+		table.insert(undo, function() inst[prop] = old end)
+	end
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") then
+			remember(d, "Transparency", 1)
+			remember(d, "CanCollide", false)   -- the invisible real limbs must not block anything
+			remember(d, "CanTouch", false)
+			remember(d, "CanQuery", false)
+			if isLocal then
+				remember(d, "Anchored", true)  -- stops your own falling limbs from dragging the camera down
+			end
+		elseif d:IsA("Decal") or d:IsA("Texture") then
+			remember(d, "Transparency", 1)
+		elseif d:IsA("BillboardGui") then
+			remember(d, "Enabled", false)
+		elseif d:IsA("Humanoid") then
+			remember(d, "DisplayDistanceType", Enum.HumanoidDisplayDistanceType.None)
+		end
+	end
+	hiddenModels[model] = function()
+		hiddenModels[model] = nil
+		for _, f in ipairs(undo) do pcall(f) end
+	end
+	model.AncestryChanged:Connect(function()
+		if not model:IsDescendantOf(game) then
+			hiddenModels[model] = nil
+		end
+	end)
+end
+
+local function restoreModel(model)
+	local restore = hiddenModels[model]
+	if restore then restore() end
+end
+
+-- Context handed to every effect
+local function buildContext(model, effect)
+	local cf, size = Util.GetBounds(model)
+	local center = cf.Position
+
+	local ctx = {
+		IsPreview = false,
+		Model = model,
+		Humanoid = model:FindFirstChildOfClass("Humanoid"),
+		Rig = Util.GetRigType(model),
+		Center = center,
+		Size = size,
+		Height = size.Y,
+	}
+	ctx.Ground = Util.GetGround(center, { model, EffectsFolder }) or (center - Vector3.new(0, size.Y / 2, 0))
+
+	local folder = Instance.new("Folder")
+	folder.Name = effect.Name
+	folder.Parent = EffectsFolder
+	ctx.Folder = folder
+
+	ctx.Ghost = makeGhost(model, folder)
+	ctx.Parts = {}
+	for _, d in ipairs(ctx.Ghost:GetDescendants()) do
+		if d:IsA("BasePart") and d.Transparency < 1 then
+			table.insert(ctx.Parts, d)
+		end
+	end
+	ctx.Head = ctx.Ghost:FindFirstChild("Head")
+	ctx.Torso = ctx.Ghost:FindFirstChild("UpperTorso") or ctx.Ghost:FindFirstChild("Torso")
+	ctx.Root = ctx.Torso or ctx.Parts[1]
+	return ctx
+end
+
+local activeEffects = 0
+
+local function playEffect(model, effect)
+	if activeEffects >= CONFIG.MaxActiveEffects then return end
+
+	local ok, ctx = pcall(buildContext, model, effect)
+	if not ok then
+		warn("[DeathEffects] could not prepare '" .. effect.Name .. "': " .. tostring(ctx))
+		return
+	end
+
+	activeEffects += 1
+	hideModel(model)
+
+	task.delay(effect.Lifetime or CONFIG.DefaultLifetime, function()
+		activeEffects -= 1
+		if ctx.Folder then ctx.Folder:Destroy() end
+	end)
+
+	task.spawn(function()
+		local success, err = pcall(effect.Play, ctx)
+		if not success then
+			warn("[DeathEffects] effect '" .. effect.Name .. "' errored: " .. tostring(err))
+			restoreModel(model)
+			if ctx.Folder then ctx.Folder:Destroy() end
+		end
+	end)
+end
+
+local function pickEffect()
+	if #Effects == 0 then return nil end
+	if State.Selected == RANDOM_ID then
+		return Effects[rng:NextInteger(1, #Effects)]
+	end
+	return EffectsByName[State.Selected] or Effects[1]
+end
+
+-- Tracking every Humanoid in Workspace
+local tracked = {}
+
+local function untrack(humanoid)
+	local conns = tracked[humanoid]
+	if conns then
+		for _, c in ipairs(conns) do c:Disconnect() end
+		tracked[humanoid] = nil
+	end
+end
+
+local function trackHumanoid(humanoid)
+	if tracked[humanoid] then return end
+	if humanoid:IsDescendantOf(EffectsFolder) then return end
+
+	local conns = {}
+	tracked[humanoid] = conns
+	local handled = humanoid.Health <= 0   -- already dead when found: don't play anything
+
+	local function died()
+		if handled then return end
+		handled = true
+		local model = humanoid.Parent
+		if not model or not model:IsA("Model") then return end
+		if State.SkipLocalPlayer and model == LocalPlayer.Character then return end
+		local effect = pickEffect()
+		if effect then
+			playEffect(model, effect)
+		end
+	end
+
+	table.insert(conns, humanoid.Died:Connect(died))
+	table.insert(conns, humanoid.HealthChanged:Connect(function(health)
+		if health <= 0 then
+			died()
+		elseif handled then
+			handled = false           -- revived (NPCs that respawn in place)
+			if humanoid.Parent then restoreModel(humanoid.Parent) end
+		end
+	end))
+	table.insert(conns, humanoid.AncestryChanged:Connect(function()
+		if not humanoid:IsDescendantOf(Workspace) then
+			untrack(humanoid)
+		end
+	end))
+end
+
+-- Plays the selected effect on a copy of the local character, 10 studs in front of it.
+local previewDebounce = false
+local function previewSelected()
+	if previewDebounce then return false, "Please wait a moment..." end
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then return false, "No character to preview on" end
+	local effect = pickEffect()
+	if not effect then return false, "No effects registered" end
+
+	previewDebounce = true
+	task.delay(0.6, function() previewDebounce = false end)
+
+	local dummy = makeGhost(char, EffectsFolder)
+	dummy.Name = "PreviewDummy"
+	local pivot = dummy:GetPivot()
+	local target = root.Position + root.CFrame.LookVector * 10
+	dummy:PivotTo(CFrame.new(target) * pivot.Rotation * CFrame.Angles(0, math.pi, 0))
+	Debris:AddItem(dummy, (effect.Lifetime or CONFIG.DefaultLifetime) + 2)
+	playEffect(dummy, effect)
+	return true, "Previewing: " .. effect.Name
+end
+
+----------------------------------------------------------------------
+-- HOVER PREVIEW  (a rig walks, then dies, inside a ViewportFrame)
+----------------------------------------------------------------------
+local function make(class, props, parent)
+	local inst = Instance.new(class)
+	for k, v in pairs(props) do
+		inst[k] = v
+	end
+	inst.Parent = parent
+	return inst
+end
+
+local DUMMY_HIP = 2.0
+local FACE_RIGHT = CFrame.Angles(0, -math.pi / 2, 0)   -- the rig walks towards +X (screen right)
+
+-- Simple procedural 11-part rig (R15-like proportions, ~5.3 studs tall).
+local function createDummy(parent, tint)
+	local model = Instance.new("Model")
+	model.Name = "PreviewRig"
+	local skin = Color3.fromRGB(215, 215, 215)
+	local dark = Color3.fromRGB(60, 60, 60)
+	local list, parts = {}, {}
+
+	local function add(name, size, color)
+		local p = Util.NewPart(model, { Name = name, Size = size, Color = color })
+		parts[name] = p
+		table.insert(list, p)
+	end
+
+	add("Head", Vector3.new(1.2, 1.1, 1.1), skin)
+	add("UpperTorso", Vector3.new(2, 1.6, 1), tint)
+	add("LowerTorso", Vector3.new(2, 0.4, 1), dark)
+	for _, side in ipairs({ "Left", "Right" }) do
+		add(side .. "UpperArm", Vector3.new(0.5, 0.9, 0.5), tint)
+		add(side .. "LowerArm", Vector3.new(0.45, 0.9, 0.45), skin)
+		add(side .. "UpperLeg", Vector3.new(0.9, 1, 0.9), dark)
+		add(side .. "LowerLeg", Vector3.new(0.85, 1, 0.85), Color3.fromRGB(95, 95, 95))
+	end
+
+	model.Parent = parent
+	return { Model = model, Parts = parts, List = list }
+end
+
+local function poseDummy(rig, base, t)
+	local P = rig.Parts
+	local A, w = 0.65, 9
+	local s, c = math.sin(t * w), math.cos(t * w)
+	local hip = DUMMY_HIP + 2 * (math.cos(A * math.abs(s)) - 1)   -- keeps the planted foot on the floor
+
+	local function limb(upper, lower, pivot, swing, bend, upperLen, lowerLen)
+		local r1 = base * CFrame.new(pivot) * CFrame.Angles(swing, 0, 0)
+		upper.CFrame = r1 * CFrame.new(0, -upperLen / 2, 0)
+		local r2 = r1 * CFrame.new(0, -upperLen, 0) * CFrame.Angles(bend, 0, 0)
+		lower.CFrame = r2 * CFrame.new(0, -lowerLen / 2, 0)
+	end
+
+	P.LowerTorso.CFrame = base * CFrame.new(0, hip + 0.2, 0)
+	P.UpperTorso.CFrame = base * CFrame.new(0, hip + 1.2, 0) * CFrame.Angles(0, 0.12 * s, 0)
+	P.Head.CFrame = base * CFrame.new(0, hip + 2.65, 0) * CFrame.Angles(0, -0.08 * s, 0)
+
+	local leg = A * s
+	limb(P.LeftUpperLeg, P.LeftLowerLeg, Vector3.new(-0.5, hip, 0), leg, -0.9 * math.max(0, c), 1, 1)
+	limb(P.RightUpperLeg, P.RightLowerLeg, Vector3.new(0.5, hip, 0), -leg, -0.9 * math.max(0, -c), 1, 1)
+
+	local arm = 0.9 * A * s
+	limb(P.LeftUpperArm, P.LeftLowerArm, Vector3.new(-1.25, hip + 1.85, 0), -arm, 0.25 + 0.5 * math.max(0, -s), 0.9, 0.9)
+	limb(P.RightUpperArm, P.RightLowerArm, Vector3.new(1.25, hip + 1.85, 0), arm, 0.25 + 0.5 * math.max(0, s), 0.9, 0.9)
+end
+
+local previewState = { Token = 0, Cleanup = nil }
+
+local function stopPreview()
+	previewState.Token += 1
+	local cleanup = previewState.Cleanup
+	previewState.Cleanup = nil
+	if cleanup then cleanup() end
+end
+
+-- host: the tile (GuiObject) that receives the ViewportFrame
+-- color: the tile color, getEffect: function returning the effect to show (called every cycle)
+local function startPreview(host, color, getEffect, onClose)
+	stopPreview()
+	local token = previewState.Token
+
+	local vp = make("ViewportFrame", {
+		Name = "Preview",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = color:Lerp(Color3.new(0, 0, 0), 0.78),
+		BorderSizePixel = 0,
+		Ambient = Color3.fromRGB(175, 175, 175),
+		LightColor = Color3.fromRGB(255, 255, 255),
+		LightDirection = Vector3.new(-0.4, -1, -0.5),
+		ZIndex = 3,
+		Interactable = false,
+	}, host)
+
+	local cam = Instance.new("Camera")
+	cam.FieldOfView = 55
+	cam.CFrame = CFrame.lookAt(Vector3.new(0, 3.4, 13.5), Vector3.new(0, 2.5, 0))
+	cam.Parent = vp
+	vp.CurrentCamera = cam
+
+	Util.NewPart(vp, {
+		Name = "Floor",
+		Size = Vector3.new(80, 1, 80),
+		CFrame = CFrame.new(0, -0.5, 0),
+		Color = color:Lerp(Color3.new(0, 0, 0), 0.55),
+	})
+
+	local mainThread, effectThread
+	previewState.Cleanup = function()
+		if effectThread then pcall(task.cancel, effectThread) end
+		if mainThread then pcall(task.cancel, mainThread) end
+		vp:Destroy()
+		if onClose then onClose() end
+	end
+
+	mainThread = task.spawn(function()
+		while previewState.Token == token and vp.Parent do
+			local effect = getEffect()
+			if not effect then return end
+
+			local stage = Instance.new("Folder")
+			stage.Name = "Stage"
+			stage.Parent = vp
+			local rig = createDummy(stage, color)
+
+			-- walk in from the left
+			local startX = -5
+			local t0 = os.clock()
+			while previewState.Token == token do
+				local t = os.clock() - t0
+				if t >= CONFIG.PreviewWalkTime then break end
+				poseDummy(rig, CFrame.new(startX * (1 - t / CONFIG.PreviewWalkTime), 0, 0) * FACE_RIGHT, t)
+				RunService.Heartbeat:Wait()
+			end
+			if previewState.Token ~= token then return end
+
+			-- die
+			local x = rig.Parts.UpperTorso.Position.X
+			local ctx = {
+				IsPreview = true,
+				Model = rig.Model,
+				Humanoid = nil,
+				Rig = "R15",
+				Center = Vector3.new(x, 2.65, 0),
+				Size = Vector3.new(4, 5.3, 1.5),
+				Height = 5.3,
+				Ground = Vector3.new(x, 0, 0),
+				Folder = stage,
+				Ghost = rig.Model,
+				Parts = rig.List,
+				Head = rig.Parts.Head,
+				Torso = rig.Parts.UpperTorso,
+				Root = rig.Parts.UpperTorso,
+			}
+			effectThread = task.spawn(function()
+				pcall(effect.Play, ctx)
+			end)
+
+			local untilTime = os.clock() + math.min(effect.Lifetime or CONFIG.DefaultLifetime, 7)
+			while previewState.Token == token and os.clock() < untilTime do
+				task.wait(0.1)
+			end
+			if effectThread then
+				pcall(task.cancel, effectThread)
+				effectThread = nil
+			end
+			stage:Destroy()
+			task.wait(0.35)
+		end
+	end)
+end
+
+----------------------------------------------------------------------
+-- GUI  (draggable via UIDragDetector, resizable, minimizable, hideable)
+----------------------------------------------------------------------
+local THEME = {
+	Window = Color3.fromRGB(16, 16, 16),
+	Title = Color3.fromRGB(30, 30, 30),
+	Stroke = Color3.fromRGB(70, 70, 70),
+	Button = Color3.fromRGB(46, 46, 46),
+	Text = Color3.fromRGB(235, 235, 235),
+	Muted = Color3.fromRGB(140, 140, 140),
+	Light = Color3.fromRGB(235, 235, 235),
+	Ink = Color3.fromRGB(14, 14, 14),
+}
+local TITLE_H = 34
+local CELL_PAD = 6
+
+-- Every tile gets its own bright color (golden-ratio hue steps so neighbours differ).
+local tileColors = {}
+local hueCursor = rng:NextNumber()
+local function tileColor(id)
+	if not tileColors[id] then
+		hueCursor = (hueCursor + 0.618034) % 1
+		tileColors[id] = Color3.fromHSV(hueCursor, rng:NextNumber(0.55, 0.8), 1)
+	end
+	return tileColors[id]
+end
+
+local function buildGui()
+	local playerGui = game:WaitForChild("CoreGui")
+	local old = playerGui:FindFirstChild("DeathEffectsMenu")
+	if old then old:Destroy() end
+
+	local gui = make("ScreenGui", {
+		Name = "DeathEffectsMenu",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		DisplayOrder = 50,
+		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	}, playerGui)
+
+	-- Window ----------------------------------------------------------
+	local window = make("Frame", {
+		Name = "Window",
+		Position = UDim2.fromOffset(30, 90),
+		Size = UDim2.fromOffset(CONFIG.WindowSize.X, CONFIG.WindowSize.Y),
+		BackgroundColor3 = THEME.Window,
+		BorderSizePixel = 0,
+		Visible = CONFIG.StartVisible,
+	}, gui)
+	make("UIStroke", { Color = THEME.Stroke, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, window)
+
+	-- Dragging: UIDragDetector on the window. Interactive children (buttons, the grid,
+	-- the resize grip) are Active, so they swallow input and only the empty parts of the
+	-- window / the title bar start a drag.
+	local dragDetector = Instance.new("UIDragDetector")
+	dragDetector.Name = "WindowDragDetector"
+	pcall(function() dragDetector.BoundingUI = gui end)
+	pcall(function() dragDetector.BoundingBehavior = Enum.UIDragDetectorBoundingBehavior.EntireObject end)
+	dragDetector.Parent = window
+
+	-- Title bar -------------------------------------------------------
+	local titleBar = make("Frame", {
+		Name = "TitleBar",
+		Size = UDim2.new(1, 0, 0, TITLE_H),
+		BackgroundColor3 = THEME.Title,
+		BorderSizePixel = 0,
+	}, window)
+	make("TextLabel", {
+		Name = "Title",
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0, 12, 0, 0),
+		Size = UDim2.new(1, -90, 1, 0),
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		TextColor3 = THEME.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		Text = CONFIG.WindowTitle,
+	}, titleBar)
+
+	local function titleButton(text, rightOffset)
+		return make("TextButton", {
+			Size = UDim2.fromOffset(26, 22),
+			Position = UDim2.new(1, -rightOffset, 0.5, -11),
+			BackgroundColor3 = THEME.Button,
+			BorderSizePixel = 0,
+			AutoButtonColor = true,
+			Font = Enum.Font.GothamBold,
+			TextSize = 14,
+			TextColor3 = THEME.Text,
+			Text = text,
+		}, titleBar)
+	end
+	local closeBtn = titleButton("x", 34)
+	local minBtn = titleButton("-", 64)
+
+	-- Body ------------------------------------------------------------
+	local body = make("Frame", {
+		Name = "Body",
+		Position = UDim2.new(0, 0, 0, TITLE_H),
+		Size = UDim2.new(1, 0, 1, -TITLE_H),
+		BackgroundTransparency = 1,
+	}, window)
+
+	local status = make("TextLabel", {
+		Name = "Status",
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0, 12, 0, 6),
+		Size = UDim2.new(1, -24, 0, 18),
+		Font = Enum.Font.Gotham,
+		TextSize = 12,
+		TextColor3 = THEME.Muted,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Text = "",
+	}, body)
+
+	local list = make("ScrollingFrame", {
+		Name = "Grid",
+		Position = UDim2.new(0, 8, 0, 30),
+		Size = UDim2.new(1, -16, 1, -122),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Active = true,
+		ScrollBarThickness = 5,
+		ScrollBarImageColor3 = THEME.Stroke,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		CanvasSize = UDim2.new(),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	}, body)
+	make("UIPadding", {
+		PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4),
+		PaddingTop = UDim.new(0, 4), PaddingBottom = UDim.new(0, 4),
+	}, list)
+	local grid = make("UIGridLayout", {
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		CellPadding = UDim2.fromOffset(CELL_PAD, CELL_PAD),
+		CellSize = UDim2.fromOffset(100, 78),
+		FillDirection = Enum.FillDirection.Horizontal,
+		HorizontalAlignment = Enum.HorizontalAlignment.Left,
+	}, list)
+
+	-- Keep the tiles filling each row exactly, whatever the window width is.
+	local function updateCells()
+		local width = list.AbsoluteSize.X - 8 - list.ScrollBarThickness
+		local cols = math.max(1, math.floor((width + CELL_PAD) / (CONFIG.TileMinWidth + CELL_PAD)))
+		local cellW = math.max(40, math.floor((width - CELL_PAD * (cols - 1)) / cols))
+		grid.CellSize = UDim2.fromOffset(cellW, math.floor(cellW * 0.78))
+	end
+	list:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateCells)
+	updateCells()
+
+	local footer = make("Frame", {
+		Name = "Footer",
+		Position = UDim2.new(0, 8, 1, -86),
+		Size = UDim2.new(1, -16, 0, 68),
+		BackgroundTransparency = 1,
+	}, body)
+
+	-- Skip-my-character checkbox
+	local toggleBtn = make("TextButton", {
+		Name = "SkipLocal",
+		Size = UDim2.new(1, 0, 0, 28),
+		BackgroundColor3 = THEME.Button,
+		BorderSizePixel = 0,
+		AutoButtonColor = true,
+		Text = "",
+	}, footer)
+	local box = make("Frame", {
+		Size = UDim2.fromOffset(16, 16),
+		Position = UDim2.new(0, 8, 0.5, -8),
+		BackgroundColor3 = THEME.Window,
+		BorderSizePixel = 0,
+	}, toggleBtn)
+	make("UIStroke", { Color = THEME.Muted, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, box)
+	local fill = make("Frame", {
+		Size = UDim2.fromOffset(8, 8),
+		Position = UDim2.fromOffset(4, 4),
+		BackgroundColor3 = THEME.Light,
+		BorderSizePixel = 0,
+	}, box)
+	make("TextLabel", {
+		BackgroundTransparency = 1,
+		Position = UDim2.new(0, 34, 0, 0),
+		Size = UDim2.new(1, -40, 1, 0),
+		Font = Enum.Font.Gotham,
+		TextSize = 12,
+		TextColor3 = THEME.Text,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		Text = "Don't play on my own character",
+	}, toggleBtn)
+
+	local previewBtn = make("TextButton", {
+		Name = "PreviewInWorld",
+		Position = UDim2.new(0, 0, 0, 36),
+		Size = UDim2.new(1, 0, 0, 30),
+		BackgroundColor3 = THEME.Light,
+		BorderSizePixel = 0,
+		AutoButtonColor = true,
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		TextColor3 = THEME.Ink,
+		Text = "Preview in the world",
+	}, footer)
+
+	-- Resize grip (drawn as an L-shaped corner) -----------------------
+	local grip = make("TextButton", {
+		Name = "ResizeGrip",
+		Size = UDim2.fromOffset(18, 18),
+		Position = UDim2.new(1, -20, 1, -20),
+		BackgroundTransparency = 1,
+		Text = "",
+		ZIndex = 5,
+	}, window)
+	make("Frame", {
+		Position = UDim2.fromOffset(8, 14), Size = UDim2.fromOffset(10, 2),
+		BackgroundColor3 = THEME.Muted, BorderSizePixel = 0, ZIndex = 5,
+	}, grip)
+	make("Frame", {
+		Position = UDim2.fromOffset(14, 8), Size = UDim2.fromOffset(2, 10),
+		BackgroundColor3 = THEME.Muted, BorderSizePixel = 0, ZIndex = 5,
+	}, grip)
+
+	-- Floating "open" button (shown while the window is hidden) ---------
+	local openBtn = make("TextButton", {
+		Name = "OpenButton",
+		Size = UDim2.fromOffset(40, 40),
+		Position = UDim2.new(0, 10, 0.5, -20),
+		BackgroundColor3 = THEME.Title,
+		BorderSizePixel = 0,
+		Font = Enum.Font.GothamBold,
+		TextSize = 14,
+		TextColor3 = THEME.Text,
+		Text = "FX",
+		Visible = not CONFIG.StartVisible,
+	}, gui)
+	make("UIStroke", { Color = THEME.Stroke, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, openBtn)
+
+	-- Tiles -----------------------------------------------------------
+	local entryButtons = {}
+
+	local function selectedName()
+		return State.Selected == RANDOM_ID and "Random (every death)" or State.Selected
+	end
+
+	local function updateStatus()
+		status.Text = "Selected:  " .. selectedName()
+	end
+
+	local function styleEntry(id)
+		local e = entryButtons[id]
+		if not e then return end
+		local selected = State.Selected == id
+		e.Stroke.Transparency = selected and 0 or 1
+		e.Marker.Visible = selected
+	end
+
+	local function selectEntry(id)
+		State.Selected = id
+		for entryId in pairs(entryButtons) do styleEntry(entryId) end
+		updateStatus()
+	end
+
+	local function createTile(id, title, desc, order)
+		local color = tileColor(id)
+		local button = make("TextButton", {
+			Name = "Tile_" .. id,
+			LayoutOrder = order,
+			BackgroundColor3 = color,
+			BorderSizePixel = 0,
+			AutoButtonColor = false,
+			Text = "",
+		}, list)
+		local stroke = make("UIStroke", {
+			Color = THEME.Light,
+			Thickness = 2.5,
+			Transparency = 1,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		}, button)
+		local nameLabel = make("TextLabel", {
+			Name = "Name",
+			BackgroundTransparency = 1,
+			Position = UDim2.fromOffset(7, 6),
+			Size = UDim2.new(1, -14, 1, -12),
+			Font = Enum.Font.GothamBold,
+			TextSize = 13,
+			TextColor3 = THEME.Ink,
+			TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Bottom,
+			Text = title,
+			ZIndex = 2,
+			Interactable = false,
+		}, button)
+		local marker = make("Frame", {
+			Name = "Marker",
+			Size = UDim2.fromOffset(10, 10),
+			Position = UDim2.new(1, -16, 0, 6),
+			BackgroundColor3 = THEME.Ink,
+			BorderSizePixel = 0,
+			Visible = false,
+			ZIndex = 6,
+			Interactable = false,
+		}, button)
+
+		entryButtons[id] = { Button = button, Stroke = stroke, Marker = marker }
+
+		local function getEffect()
+			if id == RANDOM_ID then
+				if #Effects == 0 then return nil end
+				return Effects[rng:NextInteger(1, #Effects)]
+			end
+			return EffectsByName[id]
+		end
+
+		local function beginPreview()
+			nameLabel.Visible = false
+			status.Text = title .. "  -  " .. desc
+			startPreview(button, color, getEffect, function()
+				if nameLabel.Parent then nameLabel.Visible = true end
+			end)
+		end
+
+		button.MouseEnter:Connect(beginPreview)
+		button.MouseLeave:Connect(function()
+			stopPreview()
+			updateStatus()
+		end)
+		button.Activated:Connect(function()
+			selectEntry(id)
+			if not UserInputService.MouseEnabled then   -- touch: tapping also plays the preview
+				beginPreview()
+			end
+		end)
+	end
+
+	local function rebuildList()
+		stopPreview()
+		for _, e in pairs(entryButtons) do e.Button:Destroy() end
+		table.clear(entryButtons)
+
+		createTile(RANDOM_ID, "Random", "A different random effect on every death", 0)
+		for i, def in ipairs(Effects) do
+			createTile(def.Name, def.Name, def.Description, i)
+		end
+		if State.Selected ~= RANDOM_ID and not EffectsByName[State.Selected] then
+			State.Selected = RANDOM_ID
+		end
+		for id in pairs(entryButtons) do styleEntry(id) end
+		updateStatus()
+	end
+	refreshHook = rebuildList
+	rebuildList()
+
+	-- Skip-local checkbox ---------------------------------------------
+	local function updateToggle()
+		fill.Visible = State.SkipLocalPlayer
+	end
+	updateToggle()
+	toggleBtn.Activated:Connect(function()
+		State.SkipLocalPlayer = not State.SkipLocalPlayer
+		updateToggle()
+	end)
+
+	-- Preview in the world --------------------------------------------
+	previewBtn.Activated:Connect(function()
+		local _, message = previewSelected()
+		status.Text = message
+		task.delay(1.6, function()
+			if status.Parent then updateStatus() end
+		end)
+	end)
+
+	-- Minimize / hide / show ------------------------------------------
+	local minimized = false
+	local savedSize = window.Size
+
+	local function setMinimized(value)
+		if value == minimized then return end
+		minimized = value
+		stopPreview()
+		if value then
+			savedSize = window.Size
+			body.Visible = false
+			grip.Visible = false
+			window.Size = UDim2.fromOffset(window.AbsoluteSize.X, TITLE_H)
+			minBtn.Text = "+"
+		else
+			window.Size = savedSize
+			body.Visible = true
+			grip.Visible = true
+			minBtn.Text = "-"
+		end
+	end
+
+	local function setWindowVisible(value)
+		stopPreview()
+		window.Visible = value
+		openBtn.Visible = not value
+	end
+
+	minBtn.Activated:Connect(function() setMinimized(not minimized) end)
+	closeBtn.Activated:Connect(function() setWindowVisible(false) end)
+	openBtn.Activated:Connect(function() setWindowVisible(true) end)
+
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if gameProcessed then return end
+		if input.KeyCode == CONFIG.ToggleKey then
+			setWindowVisible(not window.Visible)
+		end
+	end)
+
+	-- Resizing --------------------------------------------------------
+	local resizing = false
+	local startInput, startSize
+
+	grip.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			resizing = true
+			startInput = input.Position
+			startSize = window.AbsoluteSize
+			dragDetector.Enabled = false
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if not resizing then return end
+		if input.UserInputType == Enum.UserInputType.MouseMovement
+			or input.UserInputType == Enum.UserInputType.Touch then
+			local delta = input.Position - startInput
+			local viewport = gui.AbsoluteSize
+			local maxW = math.max(CONFIG.MinWindowSize.X, viewport.X - window.AbsolutePosition.X)
+			local maxH = math.max(CONFIG.MinWindowSize.Y, viewport.Y - window.AbsolutePosition.Y)
+			local w = math.clamp(startSize.X + delta.X, CONFIG.MinWindowSize.X, maxW)
+			local h = math.clamp(startSize.Y + delta.Y, CONFIG.MinWindowSize.Y, maxH)
+			window.Size = UDim2.fromOffset(w, h)
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if resizing and (input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch) then
+			resizing = false
+			dragDetector.Enabled = true
+		end
+	end)
+
+	return gui
+end
+
+----------------------------------------------------------------------
+-- START
+----------------------------------------------------------------------
+Workspace.DescendantAdded:Connect(function(inst)
+	if inst:IsA("Humanoid") then
+		trackHumanoid(inst)
+	end
+end)
+for _, inst in ipairs(Workspace:GetDescendants()) do
+	if inst:IsA("Humanoid") then
+		trackHumanoid(inst)
+	end
+end
+
+buildGui()
+
+-- Optional: other scripts can add effects at runtime with
+--   shared.DeathEffects.Add("Name", "Description", function(ctx) ... end)
+shared.DeathEffects = {
+	Add = AddEffect,
+	Util = Util,
+	Config = CONFIG,
+	State = State,
+}
+
+print(("[DeathEffects] ready - %d effects, press %s to toggle the menu"):format(#Effects, CONFIG.ToggleKey.Name))
+
+game:GetService("StarterGui"):SetCore("SendNotification", {
+	Title = "Made by PortableMetal",
+	Text = "Script loaded!",
+	Icon = "rbxassetid://105424675048912",
+	Duration = 5
+})
