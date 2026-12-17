@@ -2,6 +2,7 @@
 --                  ❄ WINTER HUB V12 ❄
 --         COMPLETE COMBINED BUILD + AUTO SAVE
 --         + CRT LOADING SCREEN + TOOL TAB (SERVER / SPECTATE)
+--         + VFX (Cosmic Garou / Sukuna) + CONFIRM CLOSE
 --
 -- Developers:
 -- IQ Master of goon
@@ -408,10 +409,7 @@ DestroyButton.TextSize = 18
 DestroyButton.ZIndex = 20
 DestroyButton.Parent = Main
 Instance.new("UICorner", DestroyButton).CornerRadius = UDim.new(0, 6)
-DestroyButton.MouseButton1Click:Connect(function()
-	PlayClick()
-	Gui:Destroy()
-end)
+-- (handler ของปุ่มปิดอยู่ในหัวข้อ CONFIRM CLOSE DIALOG ด้านล่าง)
 
 local Background = Instance.new("ImageLabel")
 Background.Name = "Background"
@@ -788,6 +786,91 @@ local function StyleDynamicButton(Button)
 	S.Parent = Button
 	RegisterStroke(S)
 end
+
+--========================================================--
+-- CONFIRM CLOSE DIALOG (ยืนยันก่อนปิดถาวร)
+--========================================================--
+
+local ConfirmOverlay = Instance.new("Frame")
+ConfirmOverlay.Name = "ConfirmClose"
+ConfirmOverlay.Size = UDim2.fromScale(1, 1)
+ConfirmOverlay.BackgroundColor3 = RGB(0, 0, 0)
+ConfirmOverlay.BackgroundTransparency = 0.45
+ConfirmOverlay.BorderSizePixel = 0
+ConfirmOverlay.Active = true -- กันไม่ให้กดทะลุไปโดนปุ่มข้างหลัง
+ConfirmOverlay.Visible = false
+ConfirmOverlay.ZIndex = 100
+ConfirmOverlay.Parent = Gui
+
+local ConfirmBox = Instance.new("Frame")
+ConfirmBox.AnchorPoint = Vector2.new(0.5, 0.5)
+ConfirmBox.Position = UDim2.fromScale(0.5, 0.5)
+ConfirmBox.Size = UDim2.fromOffset(270, 140)
+ConfirmBox.BackgroundColor3 = RGB(12, 12, 18)
+ConfirmBox.ZIndex = 101
+ConfirmBox.Parent = ConfirmOverlay
+Instance.new("UICorner", ConfirmBox).CornerRadius = UDim.new(0, 10)
+local ConfirmStroke = Instance.new("UIStroke")
+ConfirmStroke.Thickness = 2
+ConfirmStroke.Color = Settings.ThemeColor
+ConfirmStroke.Parent = ConfirmBox
+RegisterStroke(ConfirmStroke)
+
+local ConfirmTitle = Instance.new("TextLabel")
+ConfirmTitle.Size = UDim2.new(1, -20, 0, 28)
+ConfirmTitle.Position = UDim2.fromOffset(10, 8)
+ConfirmTitle.BackgroundTransparency = 1
+ConfirmTitle.Text = "ปิด Winter Hub ถาวร?"
+ConfirmTitle.TextColor3 = Settings.ThemeColor
+ConfirmTitle.Font = Enum.Font.SourceSansBold
+ConfirmTitle.TextSize = 17
+ConfirmTitle.ZIndex = 102
+ConfirmTitle.Parent = ConfirmBox
+RegisterTheme(ConfirmTitle)
+
+local ConfirmDesc = Instance.new("TextLabel")
+ConfirmDesc.Size = UDim2.new(1, -24, 0, 40)
+ConfirmDesc.Position = UDim2.fromOffset(12, 38)
+ConfirmDesc.BackgroundTransparency = 1
+ConfirmDesc.Text = "UI จะถูกลบทั้งหมด ต้องรันสคริปต์ใหม่ถึงจะกลับมาใช้ได้"
+ConfirmDesc.TextColor3 = RGB(220, 220, 230)
+ConfirmDesc.Font = Enum.Font.SourceSans
+ConfirmDesc.TextSize = 14
+ConfirmDesc.TextWrapped = true
+ConfirmDesc.ZIndex = 102
+ConfirmDesc.Parent = ConfirmBox
+
+local function MakeConfirmButton(text, xScale, xOffset, color, callback)
+	local B = Instance.new("TextButton")
+	B.Size = UDim2.new(0.5, -16, 0, 34)
+	B.Position = UDim2.new(xScale, xOffset, 1, -44)
+	B.BackgroundColor3 = color
+	B.Text = text
+	B.TextColor3 = RGB(255, 255, 255)
+	B.Font = Enum.Font.SourceSansBold
+	B.TextSize = 14
+	B.ZIndex = 102
+	B.Parent = ConfirmBox
+	Instance.new("UICorner", B).CornerRadius = UDim.new(0, 6)
+	B.MouseButton1Click:Connect(function()
+		PlayClick()
+		callback()
+	end)
+	return B
+end
+
+MakeConfirmButton("ยกเลิก", 0, 12, RGB(45, 45, 55), function()
+	ConfirmOverlay.Visible = false
+end)
+
+MakeConfirmButton("ยืนยัน", 0.5, 4, RGB(200, 50, 50), function()
+	Gui:Destroy()
+end)
+
+DestroyButton.MouseButton1Click:Connect(function()
+	PlayClick()
+	ConfirmOverlay.Visible = true
+end)
 
 --========================================================--
 -- QUICK MENU & SUB-UI (FLASHBACK)
@@ -1327,6 +1410,14 @@ end)
 
 AddButton(VFXPage, "Death Effect", function()
 	RunVFXShortcut("Death Effect", "https://raw.githubusercontent.com/bloxfunky/Death/refs/heads/main/script/Death%20effect%20by%20winter%20hub")
+end)
+
+AddButton(VFXPage, "Cosmic Garou", function()
+	RunVFXShortcut("Cosmic Garou", "https://raw.githubusercontent.com/bloxfunky/Death/refs/heads/main/script/Cosmic%20garou%20by%20winter%20hub")
+end)
+
+AddButton(VFXPage, "Sukuna", function()
+	RunVFXShortcut("Sukuna", "https://raw.githubusercontent.com/bloxfunky/Death/refs/heads/main/script/Sukuna%20by%20winter%20hub")
 end)
 
 --========================================================--
@@ -1969,8 +2060,9 @@ OpenButton.MouseButton1Click:Connect(function()
 		QuickMenu.Visible = false
 		FlashbackUI.Visible = false
 		ProfilePopup.Visible = false
+		ConfirmOverlay.Visible = false
 	end
 end)
 
 SwitchPage("Normal")
-print("WINTER HUB V12 (Combined + AutoSave + CRT Loading + Tool Tab) Loaded!")
+print("WINTER HUB V12 (Combined + AutoSave + CRT Loading + Tool Tab + VFX + Confirm Close) Loaded!")
