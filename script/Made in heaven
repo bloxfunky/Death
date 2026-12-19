@@ -1,0 +1,668 @@
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local TweenService     = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting         = game:GetService("Lighting")
+local SoundService     = game:GetService("SoundService")
+local TextChatService  = game:GetService("TextChatService")
+local Debris           = game:GetService("Debris")
+local HttpService      = game:GetService("HttpService")
+
+local player = Players.LocalPlayer
+
+do
+	local warned = false
+	local warnGui = Instance.new("ScreenGui")
+	warnGui.Name         = "MIH_Warning"
+	warnGui.ResetOnSpawn = false
+	warnGui.DisplayOrder = 9999
+	warnGui.Parent       = player.PlayerGui
+
+	local overlay = Instance.new("Frame")
+	overlay.Size                   = UDim2.fromScale(1, 1)
+	overlay.BackgroundColor3       = Color3.new(0, 0, 0)
+	overlay.BackgroundTransparency = 0.25
+	overlay.BorderSizePixel        = 0
+	overlay.Parent                 = warnGui
+
+	local box = Instance.new("Frame")
+	box.Size                   = UDim2.new(0, 500, 0, 310)
+	box.Position               = UDim2.new(0.5, -250, 0.5, -155)
+	box.BackgroundColor3       = Color3.fromRGB(8, 4, 18)
+	box.BackgroundTransparency = 0
+	box.BorderSizePixel        = 0
+	box.Parent                 = overlay
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 12)
+
+	local topStripe = Instance.new("Frame")
+	topStripe.Size             = UDim2.new(1, 0, 0, 5)
+	topStripe.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
+	topStripe.BorderSizePixel  = 0
+	topStripe.Parent           = box
+	Instance.new("UICorner", topStripe).CornerRadius = UDim.new(0, 12)
+
+	local icon = Instance.new("TextLabel")
+	icon.Size                   = UDim2.new(1, 0, 0, 52)
+	icon.Position               = UDim2.new(0, 0, 0, 14)
+	icon.BackgroundTransparency = 1
+	icon.Text                   = "⚠"
+	icon.TextColor3             = Color3.fromRGB(255, 60, 60)
+	icon.Font                   = Enum.Font.GothamBold
+	icon.TextSize               = 42
+	icon.Parent                 = box
+
+	local title = Instance.new("TextLabel")
+	title.Size                   = UDim2.new(1, -40, 0, 30)
+	title.Position               = UDim2.new(0, 20, 0, 66)
+	title.BackgroundTransparency = 1
+	title.Text                   = "EPILEPSY & PHOTOSENSITIVITY WARNING"
+	title.TextColor3             = Color3.fromRGB(255, 80, 80)
+	title.Font                   = Enum.Font.GothamBold
+	title.TextSize               = 17
+	title.TextXAlignment         = Enum.TextXAlignment.Center
+	title.Parent                 = box
+
+	local body = Instance.new("TextLabel")
+	body.Size                   = UDim2.new(1, -50, 0, 130)
+	body.Position               = UDim2.new(0, 25, 0, 102)
+	body.BackgroundTransparency = 1
+	body.Text                   = "This script produces rapidly flashing lights, strobing colour effects, and extreme screen brightness changes during use.\n\nIf you or anyone nearby has a history of epilepsy, photosensitive seizures, or any condition affected by flashing lights, DO NOT activate this ability.\n\nBy clicking ACKNOWLEDGE below you confirm you have read this warning and accept all risk."
+	body.TextColor3             = Color3.fromRGB(210, 210, 220)
+	body.Font                   = Enum.Font.Gotham
+	body.TextSize               = 13
+	body.TextWrapped            = true
+	body.TextXAlignment         = Enum.TextXAlignment.Center
+	body.TextYAlignment         = Enum.TextYAlignment.Top
+	body.Parent                 = box
+
+	local btn = Instance.new("TextButton")
+	btn.Size                   = UDim2.new(0, 220, 0, 40)
+	btn.Position               = UDim2.new(0.5, -110, 1, -58)
+	btn.BackgroundColor3       = Color3.fromRGB(180, 30, 30)
+	btn.BorderSizePixel        = 0
+	btn.Text                   = "I UNDERSTAND — ACKNOWLEDGE"
+	btn.TextColor3             = Color3.new(1, 1, 1)
+	btn.Font                   = Enum.Font.GothamBold
+	btn.TextSize               = 13
+	btn.Parent                 = box
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+
+	btn.MouseEnter:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = Color3.fromRGB(220, 50, 50) }):Play()
+	end)
+	btn.MouseLeave:Connect(function()
+		TweenService:Create(btn, TweenInfo.new(0.12), { BackgroundColor3 = Color3.fromRGB(180, 30, 30) }):Play()
+	end)
+
+	btn.MouseButton1Click:Connect(function()
+		warned = true
+		TweenService:Create(overlay, TweenInfo.new(0.4), { BackgroundTransparency = 1 }):Play()
+		TweenService:Create(box, TweenInfo.new(0.4), { BackgroundTransparency = 1 }):Play()
+		for _, d in ipairs(box:GetDescendants()) do
+			if d:IsA("TextLabel") or d:IsA("TextButton") then
+				TweenService:Create(d, TweenInfo.new(0.3), { TextTransparency = 1 }):Play()
+			end
+		end
+		task.wait(0.45)
+		warnGui:Destroy()
+	end)
+
+	repeat task.wait() until warned
+end
+
+local player    = Players.LocalPlayer
+local mouse     = player:GetMouse()
+local camera    = workspace.CurrentCamera
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid  = character:WaitForChild("Humanoid")
+local rootPart  = character:WaitForChild("HumanoidRootPart")
+local animator  = humanoid:WaitForChild("Animator")
+
+local ACTIVATE_KEY       = Enum.KeyCode.E
+local TELEPORT_KEY       = Enum.KeyCode.Z
+
+local BASE_SPEED         = 16
+local MAX_SPEED          = 500
+local SPEED_RATE         = 7
+local GHOST_START_SPEED  = 50
+local FAN_RATE_SLOW      = 0.06
+local FAN_RATE_FAST      = 0.004
+local FAN_COPIES         = 16
+local FAN_SPREAD         = 0.60
+local FAN_LIFETIME       = 0.16
+local TELEPORT_BASE_CD   = 2.0
+local TELEPORT_MIN_CD    = 0.08
+local TELEPORT_RANGE     = 120
+local TELEPORT_SOUND_ID  = "rbxassetid://6515717585"
+local LASER_LIFETIME     = 0.45
+local LASER_WIDTH        = 0.22
+local MUSIC_ID           = "rbxassetid://120524070029634"
+local ROTATION_ID        = "rbxassetid://125767104103179"
+local MUSIC_SPEED        = 0.1
+local REVERT_DURATION    = 4.5
+local ANIM_SPEED_MAX     = 14
+
+local isActive       = false
+local isReverting    = false
+local isWindingUp    = false
+local activating     = false
+local timeElapsed    = 0
+local currentSpeed   = BASE_SPEED
+local clockTime      = 6
+local lastFanTime    = 0
+local rotPitch       = 0.5
+local lastTeleport   = 0
+local musicSound     = nil
+local rotSounds      = {}
+
+local origClock  = Lighting.ClockTime
+local origFog    = Lighting.FogEnd
+local origBright = Lighting.Brightness
+
+local cc = Instance.new("ColorCorrectionEffect")
+cc.Enabled = false
+cc.Parent  = Lighting
+
+local sr = Instance.new("SunRaysEffect")
+sr.Intensity = 0
+sr.Spread    = 0.5
+sr.Parent    = Lighting
+
+local function speedFrac()
+	return math.clamp((currentSpeed - BASE_SPEED) / (MAX_SPEED - BASE_SPEED), 0, 1)
+end
+
+local function chat(msg)
+	pcall(function()
+		local ch = TextChatService.TextChannels:FindFirstChild("RBXGeneral")
+		if ch then ch:SendAsync(msg); return end
+		local ev = game:GetService("ReplicatedStorage"):FindFirstChild("DefaultChatSystemChatEvents")
+		if ev then
+			local s = ev:FindFirstChild("SayMessageRequest")
+			if s then s:FireServer(msg, "All") end
+		end
+	end)
+end
+
+local function playRotation(pitch, vol)
+	local s
+	for _, e in ipairs(rotSounds) do
+		if not e.IsPlaying then s = e; break end
+	end
+	if not s then
+		s = Instance.new("Sound")
+		s.SoundId            = ROTATION_ID
+		s.RollOffMaxDistance = 0
+		s.Parent             = SoundService
+		table.insert(rotSounds, s)
+	end
+	s.PlaybackSpeed = pitch
+	s.Volume        = math.clamp(vol or 0.8, 0, 1)
+	s:Play()
+end
+
+local function applyAnimSpeed()
+	local mult = 1 + speedFrac() * (ANIM_SPEED_MAX - 1)
+	local anim = humanoid:FindFirstChildOfClass("Animator")
+	if not anim then return end
+	for _, track in ipairs(anim:GetPlayingAnimationTracks()) do
+		track:AdjustSpeed(mult)
+	end
+end
+
+local function resetAnimSpeed()
+	local anim = humanoid:FindFirstChildOfClass("Animator")
+	if not anim then return end
+	for _, track in ipairs(anim:GetPlayingAnimationTracks()) do
+		track:AdjustSpeed(1)
+	end
+end
+
+local function spawnLaser(origin, destination)
+	local midpoint = (origin + destination) / 2
+	local length   = (destination - origin).Magnitude
+
+	local beam = Instance.new("Part")
+	beam.Name         = "MIH_Laser"
+	beam.Anchored     = true
+	beam.CanCollide   = false
+	beam.CanQuery     = false
+	beam.CanTouch     = false
+	beam.CastShadow   = false
+	beam.Size         = Vector3.new(LASER_WIDTH * 3, LASER_WIDTH * 3, length)
+	beam.CFrame       = CFrame.lookAt(midpoint, destination)
+	beam.Color        = Color3.fromRGB(255, 120, 0)
+	beam.Material     = Enum.Material.Neon
+	beam.Transparency = 0.15
+	beam.Parent       = workspace
+
+	local core = Instance.new("Part")
+	core.Name         = "MIH_Laser"
+	core.Anchored     = true
+	core.CanCollide   = false
+	core.CanQuery     = false
+	core.CanTouch     = false
+	core.CastShadow   = false
+	core.Size         = Vector3.new(LASER_WIDTH * 0.9, LASER_WIDTH * 0.9, length)
+	core.CFrame       = CFrame.lookAt(midpoint, destination)
+	core.Color        = Color3.fromRGB(255, 220, 80)
+	core.Material     = Enum.Material.Neon
+	core.Transparency = 0
+	core.Parent       = workspace
+
+	local flash = Instance.new("Part")
+	flash.Name         = "MIH_Laser"
+	flash.Anchored     = true
+	flash.CanCollide   = false
+	flash.Shape        = Enum.PartType.Ball
+	flash.Size         = Vector3.new(3, 3, 3)
+	flash.CFrame       = CFrame.new(origin)
+	flash.Color        = Color3.fromRGB(255, 160, 0)
+	flash.Material     = Enum.Material.Neon
+	flash.Transparency = 0
+	flash.Parent       = workspace
+
+	local flash2 = flash:Clone()
+	flash2.CFrame  = CFrame.new(destination)
+	flash2.Parent  = workspace
+
+	local tweenInfo = TweenInfo.new(LASER_LIFETIME, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+	for _, obj in ipairs({ beam, core, flash, flash2 }) do
+		TweenService:Create(obj, tweenInfo, { Transparency = 1 }):Play()
+		Debris:AddItem(obj, LASER_LIFETIME + 0.05)
+	end
+	TweenService:Create(flash,  tweenInfo, { Size = Vector3.new(0.1, 0.1, 0.1) }):Play()
+	TweenService:Create(flash2, tweenInfo, { Size = Vector3.new(0.1, 0.1, 0.1) }):Play()
+end
+
+local function doTeleport()
+	local now    = tick()
+	local mihOn  = isActive or isReverting or isWindingUp
+	local cd     = mihOn and (TELEPORT_BASE_CD + (TELEPORT_MIN_CD - TELEPORT_BASE_CD) * speedFrac()) or TELEPORT_BASE_CD
+	if (now - lastTeleport) < cd then return end
+	lastTeleport = now
+
+	local unitRay   = camera:ScreenPointToRay(mouse.X, mouse.Y)
+	local rayResult = workspace:Raycast(unitRay.Origin, unitRay.Direction * TELEPORT_RANGE, RaycastParams.new())
+
+	local destination
+	if rayResult then
+		destination = rayResult.Position + Vector3.new(0, 3, 0)
+	else
+		destination = rootPart.Position + rootPart.CFrame.LookVector * 40
+	end
+
+	local dist = (destination - rootPart.Position).Magnitude
+	if dist > TELEPORT_RANGE then
+		destination = rootPart.Position + (destination - rootPart.Position).Unit * TELEPORT_RANGE
+	end
+
+	local origin = rootPart.Position
+	spawnLaser(origin, destination)
+
+	local snd = Instance.new("Sound")
+	snd.SoundId       = TELEPORT_SOUND_ID
+	snd.Volume        = 0.9
+	snd.PlaybackSpeed = mihOn and (1 + speedFrac() * 1.2) or 1
+	snd.Parent        = rootPart
+	snd:Play()
+	Debris:AddItem(snd, 3)
+
+	rootPart.CFrame = CFrame.new(destination) * CFrame.Angles(0, select(2, rootPart.CFrame:ToEulerAnglesYXZ()), 0)
+end
+
+
+
+local function spawnFan()
+	if not character or not rootPart then return end
+	local sf    = speedFrac()
+	local parts = {}
+	for _, d in ipairs(character:GetDescendants()) do
+		if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" then
+			parts[#parts + 1] = d
+		end
+	end
+	if #parts == 0 then return end
+
+	local fwd    = rootPart.CFrame.LookVector
+	local rgt    = rootPart.CFrame.RightVector
+	local copies = math.max(1, math.floor(sf * FAN_COPIES))
+	local model  = Instance.new("Model")
+	model.Name   = "MIH_Fan"
+	model.Parent = workspace
+
+	for i = 1, copies do
+		local t     = copies > 1 and (i - 1) / (copies - 1) or 0.5
+		local angle = (t - 0.5) * 2 * FAN_SPREAD
+		local dir   = (fwd * math.cos(angle) + rgt * math.sin(angle)).Unit
+		local dist  = 1.2 + sf * 3.5 + i * 0.25
+		local off   = dir * dist
+		local startT = math.clamp(0.55 - sf * 0.42, 0.13, 0.65)
+
+		for _, part in ipairs(parts) do
+			local g = Instance.new("Part")
+			g.Size         = part.Size
+			g.CFrame       = part.CFrame * CFrame.new(off)
+			g.Anchored     = true
+			g.CanCollide   = false
+			g.CanQuery     = false
+			g.CanTouch     = false
+			g.CastShadow   = false
+			g.Color        = Color3.new(1, 1, 1)
+			g.Material     = Enum.Material.Neon
+			g.Transparency = startT
+			g.Parent       = model
+			for _, ch in ipairs(part:GetChildren()) do
+				if ch:IsA("SpecialMesh") or ch:IsA("DataModelMesh") then
+					ch:Clone().Parent = g
+				end
+			end
+			TweenService:Create(g,
+				TweenInfo.new(FAN_LIFETIME, Enum.EasingStyle.Linear),
+				{ Transparency = 1, CFrame = g.CFrame * CFrame.new(fwd * 0.45 * sf) }
+			):Play()
+		end
+	end
+	Debris:AddItem(model, FAN_LIFETIME + 0.02)
+end
+
+local function beginRevert()
+	if isReverting then return end
+	isReverting = true
+	isActive    = false
+
+	local t0         = tick()
+	local startSpeed = currentSpeed
+	if musicSound then
+		TweenService:Create(musicSound, TweenInfo.new(REVERT_DURATION * 0.8), { Volume = 0 }):Play()
+	end
+
+	local conn
+	conn = RunService.Heartbeat:Connect(function(dt)
+		if not isReverting then conn:Disconnect(); return end
+		local alpha = math.clamp((tick() - t0) / REVERT_DURATION, 0, 1)
+		local ease  = 1 - (1 - alpha) ^ 3
+
+		currentSpeed = startSpeed * (1 - ease) + BASE_SPEED * ease
+		humanoid.WalkSpeed = currentSpeed
+		humanoid.JumpPower = math.clamp(50 + currentSpeed * 0.07, 50, 110)
+
+		local sf  = speedFrac()
+		local cyc = math.max(0.1, 24 * (1 - sf * 0.9967))
+		local adv = (24 / cyc) * dt
+		local prev = clockTime
+		clockTime = (clockTime + adv) % 24
+		Lighting.ClockTime = clockTime
+		if clockTime < prev then
+			playRotation(math.clamp(0.5 + sf * 2.8, 0.5, 3.2), 0.4 + sf * 0.4)
+		end
+
+		cc.Brightness = sf * 0.20
+		sr.Intensity  = math.clamp(0.15 + sf * 0.65, 0, 0.8)
+
+		if currentSpeed >= GHOST_START_SPEED then
+			local rate = FAN_RATE_SLOW + (FAN_RATE_FAST - FAN_RATE_SLOW) * sf
+			if (tick() - lastFanTime) >= rate then
+				lastFanTime = tick()
+				task.spawn(spawnFan)
+			end
+		end
+
+		applyAnimSpeed()
+
+		if alpha >= 1 then
+			isReverting         = false
+			currentSpeed        = BASE_SPEED
+			humanoid.WalkSpeed  = BASE_SPEED
+			humanoid.JumpPower  = 50
+			Lighting.ClockTime  = origClock
+			Lighting.FogEnd     = origFog
+			Lighting.Brightness = origBright
+			cc.Enabled          = false
+			sr.Intensity        = 0
+			resetAnimSpeed()
+			if musicSound then musicSound:Destroy(); musicSound = nil end
+			for _, s in ipairs(rotSounds) do pcall(function() s:Destroy() end) end
+			rotSounds = {}
+			for _, obj in ipairs(workspace:GetChildren()) do
+				if obj.Name == "MIH_Fan" then obj:Destroy() end
+			end
+			conn:Disconnect()
+		end
+	end)
+end
+
+local function activate()
+	if isActive or activating or isReverting then return end
+	activating = true
+
+	chat("Time will now accelerate.")
+	task.wait(1.3)
+	chat("MADE IN HEAVEN!")
+	task.wait(0.5)
+
+	isActive     = true
+	activating   = false
+	timeElapsed  = 0
+	currentSpeed = BASE_SPEED
+	clockTime    = Lighting.ClockTime
+	rotPitch     = 0.5
+	lastFanTime  = 0
+
+	musicSound = Instance.new("Sound")
+	musicSound.SoundId            = MUSIC_ID
+	musicSound.Looped             = true
+	musicSound.Volume             = 0
+	musicSound.PlaybackSpeed      = MUSIC_SPEED
+	musicSound.RollOffMaxDistance = 0
+	musicSound.Parent             = SoundService
+	musicSound:Play()
+	TweenService:Create(musicSound, TweenInfo.new(2.5), { Volume = 0.9 }):Play()
+
+	cc.Enabled    = true
+	cc.TintColor  = Color3.new(1, 1, 1)
+	cc.Saturation = 0
+	sr.Intensity  = 0.15
+end
+
+local function deactivate()
+	if (not isActive) or isWindingUp or isReverting then return end
+	isWindingUp = true
+
+	local surge
+	surge = RunService.Heartbeat:Connect(function(dt)
+		currentSpeed = math.min(currentSpeed + 120 * dt * 60 * dt, MAX_SPEED)
+		humanoid.WalkSpeed = currentSpeed
+		humanoid.JumpPower = math.clamp(50 + currentSpeed * 0.07, 50, 110)
+		applyAnimSpeed()
+		sr.Intensity = math.clamp(0.15 + speedFrac() * 0.65, 0, 0.8)
+
+		local sf   = speedFrac()
+		local rate = FAN_RATE_SLOW + (FAN_RATE_FAST - FAN_RATE_SLOW) * sf
+		if (tick() - lastFanTime) >= rate then
+			lastFanTime = tick()
+			task.spawn(spawnFan)
+		end
+
+		if currentSpeed >= MAX_SPEED - 0.5 then
+			surge:Disconnect()
+			isWindingUp = false
+			task.wait(0.25)
+			beginRevert()
+		end
+	end)
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then return end
+
+	if input.KeyCode == ACTIVATE_KEY then
+		if isActive then
+			deactivate()
+		else
+			task.spawn(activate)
+		end
+
+	elseif input.KeyCode == TELEPORT_KEY then
+		doTeleport()
+	end
+end)
+
+RunService.Heartbeat:Connect(function(dt)
+	if not isActive then return end
+	if not character or not humanoid or humanoid.Health <= 0 then
+		beginRevert(); return
+	end
+
+	timeElapsed  = timeElapsed + dt
+	currentSpeed = math.min(BASE_SPEED + timeElapsed * SPEED_RATE, MAX_SPEED)
+	humanoid.WalkSpeed = currentSpeed
+	humanoid.JumpPower = math.clamp(50 + currentSpeed * 0.07, 50, 110)
+
+	local sf = speedFrac()
+	applyAnimSpeed()
+
+	local cycleSeconds = math.max(0.05, 24 * (1 - sf * 0.9979))
+	local advance      = (24 / cycleSeconds) * dt
+	local prevClock    = clockTime
+	clockTime = (clockTime + advance) % 24
+	Lighting.ClockTime = clockTime
+
+	if clockTime < prevClock then
+		rotPitch = math.clamp(0.5 + sf * 2.8, 0.5, 3.2)
+		playRotation(rotPitch, 0.55 + sf * 0.45)
+	end
+
+	if currentSpeed >= GHOST_START_SPEED then
+		local rate = FAN_RATE_SLOW + (FAN_RATE_FAST - FAN_RATE_SLOW) * sf
+		if (tick() - lastFanTime) >= rate then
+			lastFanTime = tick()
+			task.spawn(spawnFan)
+		end
+	end
+
+	cc.TintColor  = Color3.fromHSV((tick() * 0.2) % 1, 0.08 * sf, 1)
+	cc.Brightness = sf * 0.20
+	sr.Intensity  = math.clamp(0.15 + sf * 0.65, 0, 0.8)
+end)
+
+player.CharacterAdded:Connect(function(newChar)
+	character    = newChar
+	humanoid     = newChar:WaitForChild("Humanoid")
+	rootPart     = newChar:WaitForChild("HumanoidRootPart")
+	animator     = humanoid:WaitForChild("Animator")
+	isActive     = false
+	isReverting  = false
+	isWindingUp  = false
+	activating   = false
+	timeElapsed  = 0
+	currentSpeed = BASE_SPEED
+	if musicSound then musicSound:Destroy(); musicSound = nil end
+	for _, s in ipairs(rotSounds) do pcall(function() s:Destroy() end) end
+	rotSounds = {}
+end)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "MIH_Gui"; gui.ResetOnSpawn = false; gui.Parent = player.PlayerGui
+
+local bg = Instance.new("Frame")
+bg.Size                   = UDim2.new(0, 480, 0, 86)
+bg.Position               = UDim2.new(0.5, -240, 0.87, 0)
+bg.BackgroundColor3       = Color3.fromRGB(4, 4, 12)
+bg.BackgroundTransparency = 0.35
+bg.BorderSizePixel        = 0
+bg.Parent                 = gui
+Instance.new("UICorner", bg).CornerRadius = UDim.new(0, 10)
+
+local topBar = Instance.new("Frame")
+topBar.Size             = UDim2.new(1, 0, 0, 3)
+topBar.Position         = UDim2.new(0, 0, 0, 0)
+topBar.BackgroundColor3 = Color3.new(1, 1, 1)
+topBar.BorderSizePixel  = 0
+topBar.Parent           = bg
+
+local grad = Instance.new("UIGradient")
+grad.Color    = ColorSequence.new({
+	ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 140, 0)),
+	ColorSequenceKeypoint.new(1, Color3.fromRGB(80, 0, 180)),
+})
+grad.Rotation = 0
+grad.Parent   = topBar
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size                   = UDim2.new(1, -14, 0, 26)
+titleLbl.Position               = UDim2.new(0, 7, 0, 5)
+titleLbl.BackgroundTransparency = 1
+titleLbl.TextColor3             = Color3.fromRGB(255, 230, 80)
+titleLbl.Font                   = Enum.Font.GothamBold
+titleLbl.TextSize               = 15
+titleLbl.TextXAlignment         = Enum.TextXAlignment.Left
+titleLbl.Text                   = "MADE IN HEAVEN"
+titleLbl.Parent                 = bg
+
+local keybindLbl = Instance.new("TextLabel")
+keybindLbl.Size                   = UDim2.new(1, -14, 0, 18)
+keybindLbl.Position               = UDim2.new(0, 7, 0, 32)
+keybindLbl.BackgroundTransparency = 1
+keybindLbl.TextColor3             = Color3.fromRGB(200, 200, 255)
+keybindLbl.Font                   = Enum.Font.Gotham
+keybindLbl.TextSize               = 12
+keybindLbl.TextXAlignment         = Enum.TextXAlignment.Left
+keybindLbl.Text                   = "[E] Toggle Heaven  |  [Z] Teleport"
+keybindLbl.Parent                 = bg
+
+local statsLbl = Instance.new("TextLabel")
+statsLbl.Size                   = UDim2.new(1, -14, 0, 18)
+statsLbl.Position               = UDim2.new(0, 7, 0, 50)
+statsLbl.BackgroundTransparency = 1
+statsLbl.TextColor3             = Color3.fromRGB(255, 180, 60)
+statsLbl.Font                   = Enum.Font.Gotham
+statsLbl.TextSize               = 12
+statsLbl.TextXAlignment         = Enum.TextXAlignment.Left
+statsLbl.Text                   = ""
+statsLbl.Parent                 = bg
+
+local cdBg = Instance.new("Frame")
+cdBg.Size             = UDim2.new(1, -14, 0, 4)
+cdBg.Position         = UDim2.new(0, 7, 1, -8)
+cdBg.BackgroundColor3 = Color3.fromRGB(40, 20, 5)
+cdBg.BorderSizePixel  = 0
+cdBg.Parent           = bg
+Instance.new("UICorner", cdBg).CornerRadius = UDim.new(1, 0)
+
+local cdFill = Instance.new("Frame")
+cdFill.Size             = UDim2.new(1, 0, 1, 0)
+cdFill.BackgroundColor3 = Color3.fromRGB(255, 120, 0)
+cdFill.BorderSizePixel  = 0
+cdFill.Parent           = cdBg
+Instance.new("UICorner", cdFill).CornerRadius = UDim.new(1, 0)
+
+
+
+RunService.RenderStepped:Connect(function()
+	local anyOn  = isActive or isReverting or isWindingUp
+	local cdMax  = anyOn and (TELEPORT_BASE_CD + (TELEPORT_MIN_CD - TELEPORT_BASE_CD) * speedFrac()) or TELEPORT_BASE_CD
+	local cdLeft = math.clamp(tick() - lastTeleport, 0, cdMax)
+	cdFill.Size  = UDim2.new(cdLeft / math.max(cdMax, 0.001), 0, 1, 0)
+
+	if anyOn then
+		local pct = math.floor(speedFrac() * 100)
+		statsLbl.Text = string.format(
+			"Speed: %.0f  |  Warp: %d%%  |  Sun: %.2fx  |  TP CD: %.2fs",
+			currentSpeed, pct, rotPitch, math.max(0, cdMax - cdLeft))
+		if isReverting then
+			titleLbl.Text       = "↩  MADE IN HEAVEN — REVERTING..."
+			titleLbl.TextColor3 = Color3.fromRGB(200, 200, 255)
+		elseif isWindingUp then
+			titleLbl.Text       = "⚡  MADE IN HEAVEN — FINAL SURGE!"
+			titleLbl.TextColor3 = Color3.new(1, 1, 1)
+		else
+			titleLbl.Text       = "⏩  MADE IN HEAVEN — ACTIVE"
+			titleLbl.TextColor3 = Color3.fromHSV((tick() * 0.55) % 1, 0.65, 1)
+		end
+	else
+		statsLbl.Text       = ""
+		titleLbl.Text       = "MADE IN HEAVEN"
+		titleLbl.TextColor3 = Color3.fromRGB(255, 230, 80)
+	end
+end)
