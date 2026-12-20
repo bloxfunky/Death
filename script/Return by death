@@ -1,0 +1,1203 @@
+local Players = game:GetService("Players")
+local TextChatService = game:GetService("TextChatService")
+local SoundService = game:GetService("SoundService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local camera = workspace.CurrentCamera
+
+local CONFIG = {
+    saveInterval = 30,
+    forbiddenCooldown = 5,
+
+    sounds = {
+        primary = "rbxassetid://18597544476",
+        secondary = "rbxassetid://85534884288278",
+        forbidden = "rbxassetid://78678053330525",
+        primaryWeight = 0.7,
+    },
+
+    warp = {
+        blurSize = 18,
+        fadeInDuration = 0.6,
+        fadeOutDuration = 0.4,
+        tintColor = Color3.fromRGB(200, 170, 255),
+        brightness = -0.1,
+        saturation = -0.25,
+        yawAmplitude = 2,
+        yawFrequency = 4,
+        rollAmplitude = 6,
+        rollFrequency = 6,
+        noiseScale = 8,
+        noiseAmplitude = 0.15,
+    },
+
+    forbidden = {
+        highConfidenceDuration = 3.0,
+        mediumConfidenceDuration = 2.5,
+        lowConfidenceDuration = 2.0,
+    },
+
+    deathLoop = {
+        rapidDeathThreshold = 8,
+        rapidDeathsToTrigger = 3,
+        maxCheckpointHistory = 10,
+        rollbackAmount = 1,
+        resetCooldown = 30,
+        sound = "rbxassetid://9114698737",
+        warningTintColor = Color3.fromRGB(255, 100, 100),
+    },
+
+    ui = {
+        size = UDim2.fromScale(0.12, 0.035),
+        position = UDim2.fromScale(0.86, 0.015),
+        backgroundTransparency = 0.85,
+        backgroundColor = Color3.fromRGB(0, 0, 0),
+        textColor = Color3.fromRGB(210, 210, 210),
+        textTransparency = 0.15,
+        font = Enum.Font.SourceSans,
+    },
+}
+
+local checkpointHistory: { Vector3 } = {}
+local currentCheckpointIndex: number = 0
+local countdown = CONFIG.saveInterval
+local lastForbiddenTime = 0
+local warpConnection: RBXScriptConnection? = nil
+local connections: { RBXScriptConnection } = {}
+
+local lastRespawnTime: number = 0
+local rapidDeathCount: number = 0
+local lastRapidDeathTime: number = 0
+
+local ForbiddenDetector = {}
+
+local DEATH_PATTERNS = {
+    "death",
+    "dead",
+    "die[ds]?",
+    "dying",
+    "kill[s]?",
+    "killed",
+    "killing",
+    "perish",
+    "perished",
+    "perishes",
+    "perishing",
+    "slay[s]?",
+    "slain",
+    "slaying",
+    "slew",
+    "demise",
+    "fatal",
+    "fatality",
+    "fatalities",
+    "mortality",
+    "mortal",
+    "mortals",
+    "deceased",
+    "expire[ds]?",
+    "expiring",
+    "murder[s]?",
+    "murdered",
+    "murdering",
+    "eliminat[ei]",
+    "eliminated",
+    "eliminates",
+    "eliminating",
+    "elimination",
+    "annihilat[ei]",
+    "annihilated",
+    "annihilates",
+    "annihilating",
+    "annihilation",
+    "destroy[s]?",
+    "destroyed",
+    "destroying",
+    "destruction",
+    "fallen",
+    "fall[s]?",
+    "fell",
+    "falling",
+    "end[s]?",
+    "ended",
+    "ending",
+    "finish",
+    "finished",
+    "finishes",
+    "finishing",
+    "terminat[ei]",
+    "terminated",
+    "terminates",
+    "terminating",
+    "termination",
+    "deceas[ei]",
+    "extinct",
+    "extinction",
+    "doom",
+    "doomed",
+    "dooms",
+    "grave",
+    "graves",
+    "funeral",
+    "corpse",
+    "corpses",
+    "lifeless",
+    "breathless",
+    "cease[ds]?",
+    "ceasing",
+    "demis[ei]",
+    "demi[sz][ei]",
+    "pass away",
+    "passed away",
+    "passes away",
+    "passing away",
+    "pass on",
+    "passed on",
+    "passes on",
+    "passing on",
+    "no longer alive",
+    "not alive",
+    "lose my life",
+    "loses my life",
+    "lost my life",
+    "losing my life",
+    "lose his life",
+    "loses his life",
+    "lost his life",
+    "losing his life",
+    "lose her life",
+    "loses her life",
+    "lost her life",
+    "losing her life",
+    "lose their life",
+    "loses their life",
+    "lost their life",
+    "losing their life",
+    "take my life",
+    "takes my life",
+    "took my life",
+    "taking my life",
+    "life end",
+    "life ends",
+    "life ended",
+    "life ending",
+    "meet my end",
+    "meets my end",
+    "met my end",
+    "meeting my end",
+    "final breath",
+    "last breath",
+    "stop breathing",
+    "stopped breathing",
+    "stops breathing",
+    "heart stop",
+    "heart stops",
+    "heart stopped",
+}
+
+local REVIVAL_PATTERNS = {
+    "return[s]?",
+    "returned",
+    "returning",
+    "reviv[ei]",
+    "revived",
+    "revives",
+    "reviving",
+    "revival",
+    "revivals",
+    "resurrect[s]?",
+    "resurrected",
+    "resurrecting",
+    "resurrection",
+    "respawn[s]?",
+    "respawned",
+    "respawning",
+    "reborn",
+    "rebirth",
+    "immortal",
+    "immortals",
+    "immortality",
+    "undying",
+    "unkillable",
+    "reincarnate[ds]?",
+    "reincarnating",
+    "reincarnation",
+    "comeback",
+    "comebacks",
+    "reset[s]?",
+    "resetting",
+    "rewind[s]?",
+    "rewinding",
+    "rewound",
+    "regenerate[ds]?",
+    "regenerates",
+    "regenerating",
+    "regeneration",
+    "recover[s]?",
+    "recovered",
+    "recovering",
+    "recovery",
+    "restore[ds]?",
+    "restores",
+    "restoring",
+    "restoration",
+    "arise[s]?",
+    "arose",
+    "arisen",
+    "arising",
+    "awaken[s]?",
+    "awakened",
+    "awakening",
+    "renew[s]?",
+    "renewed",
+    "renewing",
+    "renewal",
+    "rebor[n]",
+    "restart[s]?",
+    "restarted",
+    "restarting",
+    "redo",
+    "redone",
+    "redoing",
+    "retry",
+    "retried",
+    "retrying",
+    "retries",
+    "relive[ds]?",
+    "relives",
+    "reliving",
+    "reanimate[ds]?",
+    "reanimates",
+    "reanimating",
+    "reanimation",
+}
+
+local REVIVAL_PHRASE_PATTERNS = {
+    "come back",
+    "comes back",
+    "came back",
+    "coming back",
+    "go back",
+    "goes back",
+    "went back",
+    "going back",
+    "gone back",
+    "get back",
+    "gets back",
+    "got back",
+    "getting back",
+    "gotten back",
+    "be back",
+    "am back",
+    "is back",
+    "are back",
+    "was back",
+    "were back",
+    "been back",
+    "being back",
+    "wake up",
+    "woke up",
+    "woken up",
+    "wakes up",
+    "waking up",
+    "get up",
+    "gets up",
+    "got up",
+    "getting up",
+    "gotten up",
+    "stand up",
+    "stands up",
+    "stood up",
+    "standing up",
+    "rise up",
+    "rises up",
+    "rose up",
+    "risen up",
+    "rising up",
+    "rise again",
+    "rises again",
+    "rose again",
+    "risen again",
+    "rising again",
+    "live again",
+    "lives again",
+    "lived again",
+    "living again",
+    "alive again",
+    "start over",
+    "starts over",
+    "started over",
+    "starting over",
+    "start again",
+    "starts again",
+    "started again",
+    "starting again",
+    "begin again",
+    "begins again",
+    "began again",
+    "begun again",
+    "beginning again",
+    "try again",
+    "tries again",
+    "tried again",
+    "trying again",
+    "do over",
+    "does over",
+    "did over",
+    "doing over",
+    "done over",
+    "do again",
+    "does again",
+    "did again",
+    "doing again",
+    "done again",
+    "back again",
+    "back to life",
+    "back from",
+    "bring back",
+    "brings back",
+    "brought back",
+    "bringing back",
+    "brought to life",
+    "bring to life",
+    "brings to life",
+    "bringing to life",
+    "carry on",
+    "carries on",
+    "carried on",
+    "carrying on",
+    "move on",
+    "moves on",
+    "moved on",
+    "moving on",
+    "keep going",
+    "keeps going",
+    "kept going",
+    "keeping going",
+    "keep living",
+    "keeps living",
+    "kept living",
+    "keeping living",
+    "continue on",
+    "continues on",
+    "continued on",
+    "continuing on",
+    "go on",
+    "goes on",
+    "went on",
+    "going on",
+    "gone on",
+    "press on",
+    "presses on",
+    "pressed on",
+    "pressing on",
+    "push through",
+    "pushes through",
+    "pushed through",
+    "pushing through",
+    "pull through",
+    "pulls through",
+    "pulled through",
+    "pulling through",
+    "bounce back",
+    "bounces back",
+    "bounced back",
+    "bouncing back",
+    "snap back",
+    "snaps back",
+    "snapped back",
+    "snapping back",
+    "spring back",
+    "springs back",
+    "sprang back",
+    "sprung back",
+    "springing back",
+    "fight back",
+    "fights back",
+    "fought back",
+    "fighting back",
+    "strike back",
+    "strikes back",
+    "struck back",
+    "striking back",
+    "hit back",
+    "hits back",
+    "hitting back",
+    "cheat death",
+    "cheats death",
+    "cheated death",
+    "cheating death",
+    "defy death",
+    "defies death",
+    "defied death",
+    "defying death",
+    "beat death",
+    "beats death",
+    "beaten death",
+    "beating death",
+    "defeat death",
+    "defeats death",
+    "defeated death",
+    "defeating death",
+    "escape death",
+    "escapes death",
+    "escaped death",
+    "escaping death",
+    "overcome death",
+    "overcomes death",
+    "overcame death",
+    "overcoming death",
+    "conquer death",
+    "conquers death",
+    "conquered death",
+    "conquering death",
+    "transcend death",
+    "transcends death",
+    "transcended death",
+    "transcending death",
+    "outlive death",
+    "outlives death",
+    "outlived death",
+    "outliving death",
+    "survive death",
+    "survives death",
+    "survived death",
+    "surviving death",
+    "never die",
+    "never dies",
+    "never died",
+    "never dying",
+    "never dead",
+    "won't die",
+    "wont die",
+    "will not die",
+    "wouldn't die",
+    "wouldnt die",
+    "would not die",
+    "can't die",
+    "cant die",
+    "cannot die",
+    "couldn't die",
+    "couldnt die",
+    "could not die",
+    "don't die",
+    "dont die",
+    "do not die",
+    "doesn't die",
+    "doesnt die",
+    "does not die",
+    "didn't die",
+    "didnt die",
+    "did not die",
+    "not die",
+    "not dead",
+    "not dying",
+    "not gonna die",
+    "not going to die",
+    "ain't dying",
+    "aint dying",
+    "ain't dead",
+    "aint dead",
+    "stop dying",
+    "stops dying",
+    "stopped dying",
+    "stopping dying",
+    "stop death",
+    "stops death",
+    "stopped death",
+    "stopping death",
+    "avoid death",
+    "avoids death",
+    "avoided death",
+    "avoiding death",
+    "evade death",
+    "evades death",
+    "evaded death",
+    "evading death",
+    "elude death",
+    "eludes death",
+    "eluded death",
+    "eluding death",
+    "dodge death",
+    "dodges death",
+    "dodged death",
+    "dodging death",
+    "refuse to die",
+    "refuses to die",
+    "refused to die",
+    "refusing to die",
+    "refuse death",
+    "refuses death",
+    "refused death",
+    "refusing death",
+    "deny death",
+    "denies death",
+    "denied death",
+    "denying death",
+    "reject death",
+    "rejects death",
+    "rejected death",
+    "rejecting death",
+    "resist death",
+    "resists death",
+    "resisted death",
+    "resisting death",
+    "stay alive",
+    "stays alive",
+    "stayed alive",
+    "staying alive",
+    "remain alive",
+    "remains alive",
+    "remained alive",
+    "remaining alive",
+    "still alive",
+    "still living",
+    "still breathing",
+    "continue living",
+    "continues living",
+    "continued living",
+    "continuing living",
+    "continue to live",
+    "continues to live",
+    "continued to live",
+    "continuing to live",
+    "keep alive",
+    "keeps alive",
+    "kept alive",
+    "keeping alive",
+    "second chance",
+    "second life",
+    "new life",
+    "another life",
+    "another chance",
+    "extra life",
+    "extra lives",
+    "one more life",
+    "more lives",
+    "spare life",
+    "spare lives",
+}
+
+local KNOWN_PHRASES = {
+    "return by death",
+    "returning by death",
+    "returned by death",
+    "returns by death",
+}
+
+local function normalize(text: string): string
+    local result = string.lower(text)
+    result = string.gsub(result, "'", "'")
+    result = string.gsub(result, "[^%a%d%s']", " ")
+    result = string.gsub(result, "%s+", " ")
+    result = string.gsub(result, "^%s+", "")
+    result = string.gsub(result, "%s+$", "")
+    return result
+end
+
+local function matchesPattern(text: string, pattern: string): (boolean, number?, number?)
+    if string.find(pattern, "[%[%]%-%+%*%?%^%$%(%)%%]") then
+        local startPos, endPos = string.find(text, "%f[%a]" .. pattern .. "%f[%A]")
+        if startPos then
+            return true, startPos, endPos
+        end
+        startPos, endPos = string.find(text, "^" .. pattern .. "%f[%A]")
+        if startPos then
+            return true, startPos, endPos
+        end
+        startPos, endPos = string.find(text, "%f[%a]" .. pattern .. "$")
+        if startPos then
+            return true, startPos, endPos
+        end
+        startPos, endPos = string.find(text, "^" .. pattern .. "$")
+        if startPos then
+            return true, startPos, endPos
+        end
+        return false, nil, nil
+    else
+        local startPos, endPos = string.find(text, "%f[%a]" .. pattern .. "%f[%A]")
+        if startPos then
+            return true, startPos, endPos
+        end
+        startPos, endPos = string.find(text, "^" .. pattern .. "%f[%A]")
+        if startPos then
+            return true, startPos, endPos
+        end
+        startPos, endPos = string.find(text, "%f[%a]" .. pattern .. "$")
+        if startPos then
+            return true, startPos, endPos
+        end
+        if text == pattern then
+            return true, 1, #text
+        end
+        return false, nil, nil
+    end
+end
+
+local function containsAnyPattern(text: string, patterns: { string }): boolean
+    for _, pattern in patterns do
+        local found = matchesPattern(text, pattern)
+        if found then
+            return true
+        end
+    end
+    return false
+end
+
+local function containsAnyPhrase(text: string, phrases: { string }): boolean
+    for _, phrase in phrases do
+        if string.find(text, phrase, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function findFirstPattern(text: string, patterns: { string }): number?
+    local earliest: number? = nil
+    for _, pattern in patterns do
+        local _, startPos = matchesPattern(text, pattern)
+        if startPos and (earliest == nil or startPos < earliest) then
+            earliest = startPos
+        end
+    end
+    return earliest
+end
+
+local function findFirstPhrase(text: string, phrases: { string }): number?
+    local earliest: number? = nil
+    for _, phrase in phrases do
+        local pos = string.find(text, phrase, 1, true)
+        if pos and (earliest == nil or pos < earliest) then
+            earliest = pos
+        end
+    end
+    return earliest
+end
+
+local function checkKnownPhrases(normalized: string): boolean
+    for _, phrase in KNOWN_PHRASES do
+        if string.find(normalized, phrase, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+local function checkDeathPresent(normalized: string): boolean
+    return containsAnyPattern(normalized, DEATH_PATTERNS)
+end
+
+local function checkRevivalPresent(normalized: string): boolean
+    if containsAnyPattern(normalized, REVIVAL_PATTERNS) then
+        return true
+    end
+    if containsAnyPhrase(normalized, REVIVAL_PHRASE_PATTERNS) then
+        return true
+    end
+    return false
+end
+
+local function checkDeathAndRevival(normalized: string): boolean
+    local hasDeath = checkDeathPresent(normalized)
+    local hasRevival = checkRevivalPresent(normalized)
+    return hasDeath and hasRevival
+end
+
+local function getWordDistance(text: string, pos1: number, pos2: number): number
+    local startPos = math.min(pos1, pos2)
+    local endPos = math.max(pos1, pos2)
+    local between = string.sub(text, startPos, endPos)
+    local _, spaces = string.gsub(between, "%s+", " ")
+    return spaces
+end
+
+local function checkProximity(normalized: string, maxDistance: number): boolean
+    local deathPos = findFirstPattern(normalized, DEATH_PATTERNS)
+    local revivalPatternPos = findFirstPattern(normalized, REVIVAL_PATTERNS)
+    local revivalPhrasePos = findFirstPhrase(normalized, REVIVAL_PHRASE_PATTERNS)
+    
+    local revivalPos = nil
+    if revivalPatternPos and revivalPhrasePos then
+        revivalPos = math.min(revivalPatternPos, revivalPhrasePos)
+    else
+        revivalPos = revivalPatternPos or revivalPhrasePos
+    end
+    
+    if deathPos and revivalPos then
+        local distance = getWordDistance(normalized, deathPos, revivalPos)
+        return distance <= maxDistance
+    end
+    
+    return false
+end
+
+function ForbiddenDetector.check(rawText: string): (boolean, string?)
+    local normalized = normalize(rawText)
+
+    if #normalized < 6 then
+        return false, nil
+    end
+
+    if checkKnownPhrases(normalized) then
+        return true, "high"
+    end
+
+    if checkDeathAndRevival(normalized) then
+        if checkProximity(normalized, 6) then
+            return true, "high"
+        elseif checkProximity(normalized, 12) then
+            return true, "medium"
+        else
+            return true, "low"
+        end
+    end
+
+    return false, nil
+end
+
+function ForbiddenDetector.censor(rawText: string): string
+    local normalized = normalize(rawText)
+
+    local deathPos = findFirstPattern(normalized, DEATH_PATTERNS)
+    local revivalPatternPos = findFirstPattern(normalized, REVIVAL_PATTERNS)
+    local revivalPhrasePos = findFirstPhrase(normalized, REVIVAL_PHRASE_PATTERNS)
+    
+    local revivalPos = nil
+    if revivalPatternPos and revivalPhrasePos then
+        revivalPos = math.min(revivalPatternPos, revivalPhrasePos)
+    else
+        revivalPos = revivalPatternPos or revivalPhrasePos
+    end
+
+    local cutPos: number
+
+    if deathPos and revivalPos then
+        cutPos = math.min(deathPos, revivalPos)
+    elseif deathPos then
+        cutPos = deathPos
+    elseif revivalPos then
+        cutPos = revivalPos
+    else
+        cutPos = math.floor(#rawText * 0.5)
+    end
+
+    local before = rawText:sub(1, math.max(cutPos - 1, 1))
+    before = string.gsub(before, "%s+$", "")
+
+    if #before < 2 then
+        return "—"
+    end
+
+    return before .. "—"
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "ReturnByDeathGui"
+gui.ResetOnSpawn = false
+gui.Parent = playerGui
+
+local label = Instance.new("TextLabel")
+label.Name = "SaveCountdown"
+label.Size = CONFIG.ui.size
+label.Position = CONFIG.ui.position
+label.BackgroundTransparency = CONFIG.ui.backgroundTransparency
+label.BackgroundColor3 = CONFIG.ui.backgroundColor
+label.TextColor3 = CONFIG.ui.textColor
+label.TextTransparency = CONFIG.ui.textTransparency
+label.TextScaled = true
+label.Font = CONFIG.ui.font
+label.Text = `Save: {CONFIG.saveInterval}s`
+label.Parent = gui
+
+local deathLoopLabel = Instance.new("TextLabel")
+deathLoopLabel.Name = "DeathLoopWarning"
+deathLoopLabel.Size = UDim2.fromScale(0.3, 0.05)
+deathLoopLabel.Position = UDim2.fromScale(0.35, 0.15)
+deathLoopLabel.BackgroundTransparency = 0.7
+deathLoopLabel.BackgroundColor3 = Color3.fromRGB(80, 0, 0)
+deathLoopLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
+deathLoopLabel.TextTransparency = 0
+deathLoopLabel.TextScaled = true
+deathLoopLabel.Font = Enum.Font.GothamBold
+deathLoopLabel.Text = ""
+deathLoopLabel.Visible = false
+deathLoopLabel.Parent = gui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = deathLoopLabel
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(255, 50, 50)
+stroke.Thickness = 2
+stroke.Transparency = 0.5
+stroke.Parent = deathLoopLabel
+
+local function createSound(id: string?): Sound
+    local sound = Instance.new("Sound")
+    sound.Volume = 1
+    sound.Looped = false
+    if id then
+        sound.SoundId = id
+    end
+    sound.Parent = SoundService
+    return sound
+end
+
+local respawnSound = createSound(nil)
+local forbiddenSound = createSound(CONFIG.sounds.forbidden)
+local deathLoopSound = createSound(CONFIG.deathLoop.sound)
+
+local function playRespawnSound()
+    respawnSound:Stop()
+    local usePrimary = math.random() <= CONFIG.sounds.primaryWeight
+    respawnSound.SoundId = if usePrimary then CONFIG.sounds.primary else CONFIG.sounds.secondary
+    respawnSound:Play()
+end
+
+local function getAliveCharacterParts(): (Humanoid?, BasePart?)
+    local char = player.Character
+    if not char then
+        return nil, nil
+    end
+
+    local hum = char:FindFirstChild("Humanoid") :: Humanoid?
+    local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+
+    if hum and root and hum.Health > 0 then
+        return hum, root
+    end
+
+    return nil, nil
+end
+
+local function addCheckpoint(position: Vector3)
+    if currentCheckpointIndex > 0 then
+        local lastPos = checkpointHistory[currentCheckpointIndex]
+        if lastPos and (position - lastPos).Magnitude < 5 then
+            return false
+        end
+    end
+
+    currentCheckpointIndex += 1
+    checkpointHistory[currentCheckpointIndex] = position
+
+    if currentCheckpointIndex > CONFIG.deathLoop.maxCheckpointHistory then
+        table.remove(checkpointHistory, 1)
+        currentCheckpointIndex -= 1
+    end
+
+    return true
+end
+
+local function getCurrentCheckpoint(): Vector3?
+    if currentCheckpointIndex > 0 and currentCheckpointIndex <= #checkpointHistory then
+        return checkpointHistory[currentCheckpointIndex]
+    end
+    return nil
+end
+
+local function rollbackCheckpoint(amount: number): boolean
+    local newIndex = currentCheckpointIndex - amount
+
+    if newIndex < 1 then
+        newIndex = 1
+    end
+
+    if newIndex == currentCheckpointIndex then
+        return false
+    end
+
+    if checkpointHistory[newIndex] then
+        currentCheckpointIndex = newIndex
+        return true
+    end
+
+    return false
+end
+
+local function getCheckpointInfo(): (number, number)
+    return currentCheckpointIndex, #checkpointHistory
+end
+
+local function savePosition()
+    local _, root = getAliveCharacterParts()
+    if root then
+        local added = addCheckpoint(root.Position)
+        if added then
+            countdown = CONFIG.saveInterval
+        end
+    end
+end
+
+task.spawn(function()
+    while true do
+        task.wait(1)
+        countdown = math.max(countdown - 1, 0)
+
+        local currentIdx, totalCount = getCheckpointInfo()
+        label.Text = `Save: {countdown}s [{currentIdx}/{totalCount}]`
+
+        if countdown == 0 then
+            savePosition()
+            if countdown == 0 then
+                countdown = CONFIG.saveInterval
+            end
+        end
+    end
+end)
+
+local function showDeathLoopWarning(message: string, duration: number)
+    deathLoopLabel.Text = message
+    deathLoopLabel.Visible = true
+    deathLoopLabel.TextTransparency = 0
+    deathLoopLabel.BackgroundTransparency = 0.7
+
+    task.spawn(function()
+        for i = 1, 3 do
+            deathLoopLabel.BackgroundColor3 = Color3.fromRGB(150, 0, 0)
+            task.wait(0.15)
+            deathLoopLabel.BackgroundColor3 = Color3.fromRGB(80, 0, 0)
+            task.wait(0.15)
+        end
+    end)
+
+    task.delay(duration, function()
+        local fadeInfo = TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+        TweenService:Create(deathLoopLabel, fadeInfo, {
+            TextTransparency = 1,
+            BackgroundTransparency = 1,
+        }):Play()
+
+        task.delay(0.5, function()
+            deathLoopLabel.Visible = false
+        end)
+    end)
+end
+
+local function recordDeath()
+    local timeSinceRespawn = os.clock() - lastRespawnTime
+    local timeSinceLastRapidDeath = os.clock() - lastRapidDeathTime
+
+    if timeSinceLastRapidDeath > CONFIG.deathLoop.resetCooldown then
+        rapidDeathCount = 0
+    end
+
+    if timeSinceRespawn <= CONFIG.deathLoop.rapidDeathThreshold then
+        rapidDeathCount += 1
+        lastRapidDeathTime = os.clock()
+
+        if rapidDeathCount > 0 and rapidDeathCount < CONFIG.deathLoop.rapidDeathsToTrigger then
+            showDeathLoopWarning(
+                `⚠️ Rapid death detected ({rapidDeathCount}/{CONFIG.deathLoop.rapidDeathsToTrigger})`,
+                2
+            )
+        end
+
+        if rapidDeathCount >= CONFIG.deathLoop.rapidDeathsToTrigger then
+            local rolledBack = rollbackCheckpoint(CONFIG.deathLoop.rollbackAmount)
+
+            if rolledBack then
+                local currentIdx, _ = getCheckpointInfo()
+
+                showDeathLoopWarning(
+                    `🔄 Death loop detected! Rolling back to checkpoint {currentIdx}...`,
+                    3
+                )
+
+                deathLoopSound:Stop()
+                deathLoopSound:Play()
+
+                rapidDeathCount = math.floor(CONFIG.deathLoop.rapidDeathsToTrigger / 2)
+            else
+                showDeathLoopWarning(
+                    `⚠️ Death loop detected but no earlier checkpoint available!`,
+                    3
+                )
+                rapidDeathCount = 0
+            end
+        end
+    else
+        rapidDeathCount = math.max(0, rapidDeathCount - 1)
+    end
+end
+
+local function recordRespawn()
+    lastRespawnTime = os.clock()
+end
+
+local blur = Instance.new("BlurEffect")
+blur.Name = "ReturnByDeathBlur"
+blur.Size = 0
+blur.Enabled = false
+blur.Parent = Lighting
+
+local colorCorrection = Instance.new("ColorCorrectionEffect")
+colorCorrection.Name = "ReturnByDeathColor"
+colorCorrection.TintColor = CONFIG.warp.tintColor
+colorCorrection.Brightness = 0
+colorCorrection.Saturation = 0
+colorCorrection.Enabled = false
+colorCorrection.Parent = Lighting
+
+local function startWarp(useWarningTint: boolean?)
+    if warpConnection then
+        return
+    end
+
+    blur.Enabled = true
+    colorCorrection.Enabled = true
+
+    local tintColor = if useWarningTint
+        then CONFIG.deathLoop.warningTintColor
+        else CONFIG.warp.tintColor
+
+    colorCorrection.TintColor = tintColor
+
+    TweenService:Create(blur, TweenInfo.new(CONFIG.warp.fadeInDuration), {
+        Size = CONFIG.warp.blurSize,
+    }):Play()
+
+    TweenService:Create(colorCorrection, TweenInfo.new(CONFIG.warp.fadeInDuration), {
+        Brightness = CONFIG.warp.brightness,
+        Saturation = CONFIG.warp.saturation,
+    }):Play()
+
+    local startTime = os.clock()
+    local w = CONFIG.warp
+
+    warpConnection = RunService.RenderStepped:Connect(function()
+        local t = os.clock() - startTime
+
+        local currentCF = camera.CFrame
+
+        local yaw = math.sin(t * w.yawFrequency) * math.rad(w.yawAmplitude)
+        local roll = math.sin(t * w.rollFrequency) * math.rad(w.rollAmplitude)
+        local offsetX = math.noise(t * w.noiseScale, 0) * w.noiseAmplitude
+        local offsetY = math.noise(0, t * w.noiseScale) * w.noiseAmplitude
+
+        camera.CFrame = currentCF
+            * CFrame.Angles(0, yaw, roll)
+            * CFrame.new(offsetX, offsetY, 0)
+    end)
+end
+
+local function stopWarp()
+    if warpConnection then
+        warpConnection:Disconnect()
+        warpConnection = nil
+    end
+
+    local fadeOut = CONFIG.warp.fadeOutDuration
+
+    TweenService:Create(blur, TweenInfo.new(fadeOut), { Size = 0 }):Play()
+    TweenService:Create(colorCorrection, TweenInfo.new(fadeOut), {
+        Brightness = 0,
+        Saturation = 0,
+    }):Play()
+
+    task.delay(fadeOut + 0.05, function()
+        blur.Enabled = false
+        colorCorrection.Enabled = false
+        colorCorrection.TintColor = CONFIG.warp.tintColor
+    end)
+end
+
+local function onCharacterAdded(char: Model)
+    local hum = char:WaitForChild("Humanoid") :: Humanoid
+    local root = char:WaitForChild("HumanoidRootPart") :: BasePart
+
+    stopWarp()
+    recordRespawn()
+
+    local checkpoint = getCurrentCheckpoint()
+    if checkpoint then
+        root.CFrame = CFrame.new(checkpoint)
+    end
+
+    playRespawnSound()
+
+    local diedConn
+    diedConn = hum.Died:Connect(function()
+        recordDeath()
+
+        local useWarningTint = rapidDeathCount >= (CONFIG.deathLoop.rapidDeathsToTrigger - 1)
+        startWarp(useWarningTint)
+
+        diedConn:Disconnect()
+    end)
+end
+
+local function canTriggerForbidden(): boolean
+    return (os.clock() - lastForbiddenTime) >= CONFIG.forbiddenCooldown
+end
+
+local function triggerForbiddenEffects(confidence: string)
+    lastForbiddenTime = os.clock()
+
+    local duration
+    if confidence == "high" then
+        duration = CONFIG.forbidden.highConfidenceDuration
+    elseif confidence == "medium" then
+        duration = CONFIG.forbidden.mediumConfidenceDuration
+    else
+        duration = CONFIG.forbidden.lowConfidenceDuration
+    end
+
+    startWarp(false)
+    task.delay(duration, stopWarp)
+    forbiddenSound:Stop()
+    forbiddenSound:Play()
+end
+
+TextChatService.OnIncomingMessage = function(message: TextChatMessage): TextChatMessageProperties?
+    local text = message.Text
+    if not text then
+        return nil
+    end
+
+    local detected, confidence = ForbiddenDetector.check(text)
+
+    if not detected then
+        return nil
+    end
+
+    if message.TextSource
+        and message.TextSource.UserId == player.UserId
+        and canTriggerForbidden()
+        and confidence
+    then
+        triggerForbiddenEffects(confidence)
+    end
+
+    local censored = ForbiddenDetector.censor(text)
+
+    local props = Instance.new("TextChatMessageProperties")
+    props.Text = censored
+    return props
+end
+
+if player.Character then
+    onCharacterAdded(player.Character)
+end
+
+table.insert(connections, player.CharacterAdded:Connect(onCharacterAdded))
+
+script.Destroying:Connect(function()
+    for _, conn in connections do
+        conn:Disconnect()
+    end
+
+    stopWarp()
+    blur:Destroy()
+    colorCorrection:Destroy()
+    gui:Destroy()
+    respawnSound:Destroy()
+    forbiddenSound:Destroy()
+    deathLoopSound:Destroy()
+end)
