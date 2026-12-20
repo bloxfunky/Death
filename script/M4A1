@@ -1,0 +1,424 @@
+local plr = game:GetService("Players").LocalPlayer
+local mouse = plr:GetMouse()
+local uis = game:GetService("UserInputService")
+local debris = game:GetService("Debris")
+local runService = game:GetService("RunService")
+local rsRun = runService.RenderStepped
+
+pcall(function()
+	game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true)
+end)
+
+local char = plr.Character or plr.CharacterAdded:Wait()
+local backpack = plr:WaitForChild("Backpack")
+
+-- Bersihkan sisa senjata lama
+pcall(function() runService:UnbindFromRenderStep("SenjataR6_Render") end)
+for _, item in ipairs(backpack:GetChildren()) do
+	if item.Name:find("M4A1") or item.Name:find("SenjataR6") then item:Destroy() end
+end
+for _, item in ipairs(char:GetChildren()) do
+	if item.Name:find("M4A1") or item.Name:find("SenjataR6") or item.Name == "GunModelR6" then item:Destroy() end
+end
+
+local humanoid = char:WaitForChild("Humanoid")
+local torso = char:WaitForChild("Torso")
+local head = char:WaitForChild("Head")
+local ra = char:WaitForChild("Right Arm")
+local la = char:WaitForChild("Left Arm")
+local rs = torso:WaitForChild("Right Shoulder")
+local ls = torso:WaitForChild("Left Shoulder")
+local neck = torso:WaitForChild("Neck")
+local rj = char:WaitForChild("HumanoidRootPart"):WaitForChild("RootJoint")
+
+-- 1. Buat Model Senapan Detail
+local gun = Instance.new("Model")
+gun.Name = "GunModelR6"
+gun.Parent = char
+
+local centerWeld = Instance.new("Part")
+centerWeld.Name = "CenterWeld"
+centerWeld.Size = Vector3.new(0.24, 0.22, 1.4)
+centerWeld.Color = Color3.fromRGB(42, 46, 52)
+centerWeld.Material = Enum.Material.Metal
+centerWeld.CanCollide = false
+centerWeld.Massless = true
+centerWeld.Parent = gun
+
+local function buatPart(nama, ukuran, offset, warna, mat, transp)
+	local p = Instance.new("Part")
+	p.Name = nama
+	p.Size = ukuran
+	p.Color = warna
+	p.Material = mat or Enum.Material.Metal
+	p.Transparency = transp or 0
+	p.CanCollide = false
+	p.Massless = true
+	p.CFrame = centerWeld.CFrame * offset
+	p.Parent = gun
+
+	local w = Instance.new("WeldConstraint")
+	w.Part0 = centerWeld
+	w.Part1 = p
+	w.Parent = p
+	return p
+end
+
+-- Badan Utama Senapan
+buatPart("LowerReceiver", Vector3.new(0.22, 0.18, 0.9), CFrame.new(0, -0.18, 0.1), Color3.fromRGB(32, 35, 40))
+buatPart("Grip", Vector3.new(0.2, 0.55, 0.26), CFrame.new(0, -0.45, 0.42) * CFrame.Angles(math.rad(18), 0, 0), Color3.fromRGB(25, 25, 28), Enum.Material.SmoothPlastic)
+buatPart("Handguard", Vector3.new(0.26, 0.26, 1.15), CFrame.new(0, -0.02, -1.2), Color3.fromRGB(35, 38, 42))
+buatPart("TopRail", Vector3.new(0.14, 0.05, 2.3), CFrame.new(0, 0.13, -0.55), Color3.fromRGB(22, 22, 24))
+buatPart("Barrel", Vector3.new(0.09, 0.09, 0.9), CFrame.new(0, 0, -2.1), Color3.fromRGB(20, 20, 22))
+buatPart("GasBlock", Vector3.new(0.14, 0.22, 0.16), CFrame.new(0, 0.05, -1.85), Color3.fromRGB(25, 25, 28))
+local muzzle = buatPart("Muzzle", Vector3.new(0.13, 0.13, 0.24), CFrame.new(0, 0, -2.6), Color3.fromRGB(18, 18, 20))
+buatPart("FrontSight", Vector3.new(0.04, 0.07, 0.06), CFrame.new(0, 0.18, -1.85), Color3.fromRGB(20, 20, 22))
+local mag1 = buatPart("MagUpper", Vector3.new(0.17, 0.42, 0.28), CFrame.new(0, -0.38, -0.22) * CFrame.Angles(math.rad(10), 0, 0), Color3.fromRGB(30, 30, 32))
+local mag2 = buatPart("MagLower", Vector3.new(0.17, 0.42, 0.28), CFrame.new(0, -0.74, -0.32) * CFrame.Angles(math.rad(22), 0, 0), Color3.fromRGB(30, 30, 32))
+buatPart("BufferTube", Vector3.new(0.15, 0.15, 0.75), CFrame.new(0, -0.02, 1.0), Color3.fromRGB(25, 25, 28))
+buatPart("StockBody", Vector3.new(0.2, 0.42, 0.65), CFrame.new(0, -0.12, 1.3), Color3.fromRGB(32, 34, 38), Enum.Material.SmoothPlastic)
+buatPart("Buttpad", Vector3.new(0.22, 0.46, 0.08), CFrame.new(0, -0.12, 1.65), Color3.fromRGB(18, 18, 20), Enum.Material.SmoothPlastic)
+
+-- Attachment Red Dot Sight
+buatPart("RDS_Base", Vector3.new(0.18, 0.07, 0.34), CFrame.new(0, 0.19, 0.2), Color3.fromRGB(20, 20, 22))
+buatPart("RDS_Left", Vector3.new(0.025, 0.18, 0.26), CFrame.new(-0.085, 0.31, 0.2), Color3.fromRGB(22, 22, 24))
+buatPart("RDS_Right", Vector3.new(0.025, 0.18, 0.26), CFrame.new(0.085, 0.31, 0.2), Color3.fromRGB(22, 22, 24))
+buatPart("RDS_Top", Vector3.new(0.2, 0.025, 0.26), CFrame.new(0, 0.4, 0.2), Color3.fromRGB(22, 22, 24))
+buatPart("RDS_Glass", Vector3.new(0.14, 0.16, 0.02), CFrame.new(0, 0.31, 0.12), Color3.fromRGB(160, 220, 255), Enum.Material.Glass, 0.85)
+local redDot = buatPart("RDS_Dot", Vector3.new(0.024, 0.024, 0.024), CFrame.new(0, 0.31, 0.14), Color3.fromRGB(255, 20, 20), Enum.Material.Neon, 0)
+redDot.Shape = Enum.PartType.Ball
+
+local function mainkanSuara(id, volume, pitch)
+	local s = Instance.new("Sound")
+	s.SoundId = "rbxassetid://" .. tostring(id)
+	s.Volume = volume or 1
+	s.PlaybackSpeed = pitch or 1
+	s.Parent = muzzle
+	s:Play()
+	debris:AddItem(s, 3)
+end
+
+-- 2. Weld Holster Punggung
+local hw = Instance.new("Weld", char)
+hw.Part0 = centerWeld
+hw.Part1 = torso
+hw.C1 = CFrame.new(0, 0.2, 0.55)
+hw.C0 = CFrame.Angles(0, math.pi / 2, math.pi / 4)
+
+-- 3. Weld Lengan R6
+local rm = Instance.new("Weld")
+rm.C0 = CFrame.new(1.5, 0.5, 0)
+rm.C1 = CFrame.new(0, 0.5, 0)
+rm.Part0 = torso
+rm.Part1 = ra
+
+local lm = Instance.new("Weld")
+lm.C0 = CFrame.new(-1.5, 0.5, 0)
+lm.C1 = CFrame.new(0, 0.5, 0)
+lm.Part0 = torso
+lm.Part1 = la
+
+local rsc0 = rm.C0
+local lsc0 = lm.C0
+local rootc0 = rj.C0
+local neckc0 = neck.C0
+
+-- 4. Buat Tool & Status Variabel
+local tool = Instance.new("Tool")
+tool.Name = "M4A1 [30/30] [SEMI]"
+tool.RequiresHandle = false
+tool.Parent = backpack
+
+local maxPeluru = 30
+local peluru = maxPeluru
+local reload = false
+local modeAuto = false
+local sedangTahan = false
+local sedangAim = false
+local sedangLari = false
+local sedangInspect = false
+
+local function updateNama()
+	local mTeks = modeAuto and "AUTO" or "SEMI"
+	local aimTeks = sedangAim and " [AIM]" or ""
+	tool.Name = "M4A1 [" .. peluru .. "/" .. maxPeluru .. "] [" .. mTeks .. "]" .. aimTeks
+end
+
+local function cekFirstPerson()
+	local cam = workspace.CurrentCamera
+	return (cam.CFrame.Position - head.Position).Magnitude < 1.5
+end
+
+-- Pose Dasar & Pose Aim
+local function poseNormal()
+	hw.Part1 = ra
+	hw.C0 = CFrame.new(0, 0, 0)
+	
+	if sedangAim and cekFirstPerson() then
+		neck.C0 = neckc0
+		rj.C0 = rootc0
+		rm.C0 = rsc0 * CFrame.new(-1.5, -0.05, -0.35) * CFrame.Angles(math.rad(90), 0, 0)
+		lm.C0 = lsc0 * CFrame.new(0.85, -0.62, -0.45) * CFrame.Angles(math.rad(90), 0, math.rad(35))
+		hw.C1 = CFrame.new(0, -1.18, -0.78) * CFrame.Angles(math.rad(-90), 0, 0)
+	elseif sedangLari then
+		neck.C0 = neckc0 * CFrame.Angles(0, 0, math.rad(35))
+		rj.C0 = rootc0 * CFrame.Angles(math.rad(8), 0, -math.rad(35))
+		rm.C0 = rsc0 * CFrame.Angles(math.rad(65), 0, -math.rad(50))
+		lm.C0 = lsc0 * CFrame.Angles(math.rad(75), 0, math.rad(30)) * CFrame.new(0, -0.55, 0)
+		hw.C1 = CFrame.new(0, -1.05, -0.5) * CFrame.Angles(math.rad(-90), 0, 0)
+	else
+		neck.C0 = neckc0 * CFrame.Angles(0, 0, math.rad(45))
+		rj.C0 = rootc0 * CFrame.Angles(0, 0, -math.rad(45))
+		rm.C0 = rsc0 * CFrame.Angles(math.rad(90), 0, -math.rad(45))
+		lm.C0 = lsc0 * CFrame.Angles(math.rad(90), 0, math.rad(22.5)) * CFrame.new(0, -0.68, 0)
+		hw.C1 = CFrame.new(0, -1.05, -0.5) * CFrame.Angles(math.rad(-90), 0, 0)
+	end
+end
+
+-- Render Loop
+local function setRenderAktif(aktif)
+	pcall(function() runService:UnbindFromRenderStep("SenjataR6_Render") end)
+	if aktif then
+		runService:BindToRenderStep("SenjataR6_Render", Enum.RenderPriority.Camera.Value + 5, function()
+			for _, p in ipairs(gun:GetDescendants()) do
+				if p:IsA("BasePart") then
+					p.LocalTransparencyModifier = 0
+				end
+			end
+			if ra then ra.LocalTransparencyModifier = 0 end
+			if la then la.LocalTransparencyModifier = 0 end
+			
+			local cam = workspace.CurrentCamera
+			if sedangAim and not cekFirstPerson() then
+				sedangAim = false
+				updateNama()
+				poseNormal()
+			end
+			local targetFOV = (sedangAim and cekFirstPerson()) and 48 or 70
+			cam.FieldOfView = cam.FieldOfView + (targetFOV - cam.FieldOfView) * 0.25
+		end)
+	else
+		workspace.CurrentCamera.FieldOfView = 70
+	end
+end
+
+-- 5. Equip & Unequip
+tool.Equipped:Connect(function()
+	updateNama()
+	setRenderAktif(true)
+	
+	rs.Parent = nil
+	ls.Parent = nil
+	rm.Parent = torso
+	lm.Parent = torso
+	
+	poseNormal()
+end)
+
+tool.Unequipped:Connect(function()
+	sedangTahan = false
+	sedangAim = false
+	sedangLari = false
+	sedangInspect = false
+	humanoid.WalkSpeed = 16
+	setRenderAktif(false)
+	
+	neck.C0 = neckc0
+	rj.C0 = rootc0
+	
+	hw.Part1 = torso
+	hw.C1 = CFrame.new(0, 0.2, 0.55)
+	hw.C0 = CFrame.Angles(0, math.pi / 2, math.pi / 4)
+	
+	rm.Parent = nil
+	lm.Parent = nil
+	rs.Parent = torso
+	ls.Parent = torso
+end)
+
+-- 6. Fungsi Tembak
+local function tembakSekali()
+	if reload or sedangLari then return end
+	if peluru <= 0 then
+		tool.Name = "Habis! [Tekan R]"
+		mainkanSuara(132464034, 0.6, 1)
+		sedangTahan = false
+		return
+	end
+
+	peluru -= 1
+	updateNama()
+	mainkanSuara(150204147, 1, 0.95 + (math.random() * 0.1))
+
+	local kuatRecoil = sedangAim and 4 or 10
+	local hentakKamera = sedangAim and 0.2 or 0.45
+
+	task.spawn(function()
+		local cam = workspace.CurrentCamera
+		local goyangSamping = math.rad(math.random(-10, 10) / 10)
+		
+		for i = 0, kuatRecoil, kuatRecoil / 3 do
+			if tool.Parent ~= char or reload or sedangInspect then break end
+			if sedangAim and cekFirstPerson() then
+				rm.C0 = rsc0 * CFrame.new(-1.5, -0.05 - (i / 110), -0.35) * CFrame.Angles(math.rad(90 + i * 0.6), 0, 0)
+				lm.C0 = lsc0 * CFrame.new(0.85, -0.62 - (i / 110), -0.45) * CFrame.Angles(math.rad(90 + i * 0.6), 0, math.rad(35))
+			else
+				rm.C0 = rsc0 * CFrame.Angles(math.rad(90 + i), 0, -math.rad(45)) * CFrame.new(0, -i / 90, 0)
+				lm.C0 = lsc0 * CFrame.Angles(math.rad(90 + i), 0, math.rad(22.5)) * CFrame.new(0, -0.68 - (i / 90), 0)
+			end
+			cam.CFrame = cam.CFrame * CFrame.Angles(math.rad(hentakKamera), goyangSamping * 0.25, 0)
+			rsRun:Wait()
+		end
+		
+		for i = kuatRecoil, 0, -(kuatRecoil / 3) do
+			if tool.Parent ~= char or reload or sedangInspect then break end
+			if sedangAim and cekFirstPerson() then
+rm.C0 = rsc0 * CFrame.new(-1.5, -0.05 - (i / 110), -0.35) * CFrame.Angles(math.rad(90 + i * 0.6), 0, 0)
+lm.C0 = lsc0 * CFrame.new(0.85, -0.62 - (i / 110), -0.45) * CFrame.Angles(math.rad(90 + i * 0.6), 0, math.rad(35))
+else
+rm.C0 = rsc0 * CFrame.Angles(math.rad(90 + i), 0, -math.rad(45)) * CFrame.new(0, -i / 90, 0)
+lm.C0 = lsc0 * CFrame.Angles(math.rad(90 + i), 0, math.rad(22.5)) * CFrame.new(0, -0.68 - (i / 90), 0)
+end
+rsRun:Wait()
+end
+if tool.Parent == char and not reload and not sedangInspect then poseNormal() end
+end)
+-- Api Muzzle & Cahaya
+local fire = Instance.new("Fire", muzzle)
+fire.Size = 2
+fire.Heat = 10
+debris:AddItem(fire, 0.08)
+local flash = Instance.new("PointLight", muzzle)
+flash.Range = 12
+flash.Brightness = 5
+flash.Color = Color3.new(1, 0.6, 0.1)
+debris:AddItem(flash, 0.05)
+-- Shell Ejection Kuningan
+local shell = Instance.new("Part")
+shell.Size = Vector3.new(0.08, 0.08, 0.22)
+shell.Color = Color3.fromRGB(255, 200, 0)
+shell.Material = Enum.Material.Metal
+shell.CanCollide = true
+shell.CFrame = centerWeld.CFrame * CFrame.new(0.25, 0, 0)
+shell.Parent = workspace
+shell.AssemblyLinearVelocity = (centerWeld.CFrame.RightVector * 9) + Vector3.new(0, 6, 0)
+debris:AddItem(shell, 2)
+-- Raycast & Tracer
+local asal = muzzle.Position
+local arah = (mouse.Hit.Position - asal).Unit * 500
+local params = RaycastParams.new()
+params.FilterDescendantsInstances = {char, gun}
+params.FilterType = Enum.RaycastFilterType.Exclude
+local hasil = workspace:Raycast(asal, arah, params)
+local akhir = hasil and hasil.Position or (asal + arah)
+local jarak = (akhir - asal).Magnitude
+local tr = Instance.new("Part")
+tr.Anchored = true
+tr.CanCollide = false
+tr.Material = Enum.Material.Neon
+tr.Color = Color3.fromRGB(255, 215, 0)
+tr.Size = Vector3.new(0.07, 0.07, jarak)
+tr.CFrame = CFrame.lookAt(asal, akhir) * CFrame.new(0, 0, -jarak / 2)
+tr.Parent = workspace
+debris:AddItem(tr, 0.05)
+if hasil and hasil.Instance then
+local model = hasil.Instance:FindFirstAncestorOfClass("Model")
+local hum = model and model:FindFirstChildOfClass("Humanoid")
+if hum then hum:TakeDamage(35) end
+end
+end
+-- 7. Klik Kiri (Tembak)
+tool.Activated:Connect(function()
+if reload or sedangLari then return end
+if not modeAuto then
+tembakSekali()
+else
+sedangTahan = true
+while sedangTahan and tool.Parent == char and not reload and not sedangLari and peluru > 0 do
+tembakSekali()
+task.wait(0.09)
+end
+end
+end)
+tool.Deactivated:Connect(function()
+sedangTahan = false
+end)
+-- 8. Kontrol Keyboard & Klik Kanan
+uis.InputBegan:Connect(function(inp, gpe)
+if gpe or tool.Parent ~= char then return end
+if inp.UserInputType == Enum.UserInputType.MouseButton2 then
+if cekFirstPerson() and not reload and not sedangLari and not sedangInspect then
+sedangAim = true
+mainkanSuara(132464034, 0.3, 1.8)
+updateNama()
+poseNormal()
+end
+elseif inp.KeyCode == Enum.KeyCode.LeftShift then
+if not reload then
+sedangLari = true
+sedangAim = false
+sedangTahan = false
+humanoid.WalkSpeed = 24
+updateNama()
+poseNormal()
+end
+elseif inp.KeyCode == Enum.KeyCode.V then
+modeAuto = not modeAuto
+mainkanSuara(132464034, 0.5, 1.4)
+updateNama()
+elseif inp.KeyCode == Enum.KeyCode.F and not reload and not sedangAim and not sedangInspect and not sedangLari then
+sedangInspect = true
+for i = 0, 45, 5 do
+if tool.Parent ~= char or reload then break end
+rm.C0 = rsc0 * CFrame.Angles(math.rad(90 + i * 0.4), 0, -math.rad(45 - i * 0.5))
+lm.C0 = lsc0 * CFrame.Angles(math.rad(90 - i * 0.8), 0, math.rad(22.5)) * CFrame.new(0, -0.68, 0)
+hw.C1 = CFrame.new(0, -1.05, -0.5) * CFrame.Angles(math.rad(-90), math.rad(i), 0)
+rsRun:Wait()
+end
+task.wait(0.9)
+for i = 45, 0, -5 do
+if tool.Parent ~= char or reload then break end
+rm.C0 = rsc0 * CFrame.Angles(math.rad(90 + i * 0.4), 0, -math.rad(45 - i * 0.5))
+lm.C0 = lsc0 * CFrame.Angles(math.rad(90 - i * 0.8), 0, math.rad(22.5)) * CFrame.new(0, -0.68, 0)
+hw.C1 = CFrame.new(0, -1.05, -0.5) * CFrame.Angles(math.rad(-90), math.rad(i), 0)
+rsRun:Wait()
+end
+sedangInspect = false
+if tool.Parent == char and not reload then poseNormal() end
+elseif inp.KeyCode == Enum.KeyCode.R and not reload and peluru < maxPeluru then
+reload = true
+sedangTahan = false
+sedangAim = false
+sedangInspect = false
+tool.Name = "Reloading..."
+mag1.Transparency = 1
+mag2.Transparency = 1
+mainkanSuara(144798533, 0.8, 1)
+for i = 0, 90, 15 do
+lm.C0 = lsc0 * CFrame.Angles(math.rad(90 - i / 1.1), 0, math.rad(22.5 - i / 5)) * CFrame.new(0, -0.68, 0)
+rsRun:Wait()
+end
+task.wait(1.2)
+mag1.Transparency = 0
+mag2.Transparency = 0
+for i = 90, 0, -15 do
+lm.C0 = lsc0 * CFrame.Angles(math.rad(90 - i / 1.1), 0, math.rad(22.5 - i / 5)) * CFrame.new(0, -0.68, 0)
+rsRun:Wait()
+end
+peluru = maxPeluru
+reload = false
+updateNama()
+poseNormal()
+end
+end)
+uis.InputEnded:Connect(function(inp)
+if inp.UserInputType == Enum.UserInputType.MouseButton2 and sedangAim then
+sedangAim = false
+updateNama()
+if tool.Parent == char and not reload then poseNormal() end
+elseif inp.KeyCode == Enum.KeyCode.LeftShift and sedangLari then
+sedangLari = false
+humanoid.WalkSpeed = 16
+if tool.Parent == char and not reload then poseNormal() end
+end
+end)
