@@ -1,0 +1,470 @@
+-- SANS
+
+local player = game:GetService("Players").LocalPlayer
+local TweenService = game:GetService("TweenService")
+local Debris = game:GetService("Debris")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local mouse = player:GetMouse()
+
+local WALK_SPEED = 10
+local RUN_SPEED = 30
+
+local sethidden = sethiddenproperty or set_hidden_property or (getfenv() and getfenv().sethiddenproperty)
+if sethidden then
+	task.spawn(function()
+		while task.wait(0.5) do
+			pcall(function()
+				sethidden(player, "SimulationRadius", 10000)
+				sethidden(player, "MaxSimulationRadius", 10000)
+			end)
+		end
+	end)
+end
+
+local function setupEyeFlame(character)
+	local head = character:WaitForChild("Head", 5)
+	if not head then return end
+	
+	local existing = head:FindFirstChild("LeftEyeFlameAttachment")
+	if existing then existing:Destroy() end
+	
+	local attachment = Instance.new("Attachment")
+	attachment.Name = "LeftEyeFlameAttachment"
+	attachment.Position = Vector3.new(-0.25, 0.15, -0.55)
+	attachment.Parent = head
+	
+	local fire = Instance.new("Fire")
+	fire.Name = "SansBlueFire"
+	fire.Color = Color3.fromRGB(0, 170, 255)
+	fire.SecondaryColor = Color3.fromRGB(0, 0, 150)
+	fire.Size = 2.2; fire.Heat = 6; fire.Enabled = false
+	fire.Parent = attachment
+
+	local emitter = Instance.new("ParticleEmitter")
+	emitter.Name = "BlueFlameParticles"
+	emitter.Texture = "rbxassetid://242238435"
+	emitter.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(0, 170, 255)),
+		ColorSequenceKeypoint.new(0.6, Color3.fromRGB(0, 85, 255)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 0, 100))
+	})
+	emitter.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.35), NumberSequenceKeypoint.new(0.7, 0.18), NumberSequenceKeypoint.new(1, 0) })
+	emitter.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.5, 0.2), NumberSequenceKeypoint.new(1, 1) })
+	emitter.Lifetime = NumberRange.new(0.3, 0.7); emitter.Speed = NumberRange.new(2, 4.5); emitter.Rate = 50
+	emitter.SpreadAngle = Vector2.new(15, 15); emitter.VelocitySpread = 15; emitter.EmissionDirection = Enum.NormalId.Front
+	emitter.Enabled = false; emitter.Parent = attachment
+
+	local light = Instance.new("PointLight")
+	light.Name = "EyeLight"; light.Color = Color3.fromRGB(0, 170, 255); light.Brightness = 4; light.Range = 8
+	light.Shadows = true; light.Enabled = false; light.Parent = attachment
+end
+
+local function toggleEyeFlame(character, enabled)
+	local head = character:FindFirstChild("Head")
+	if not head then return end
+	local attachment = head:FindFirstChild("LeftEyeFlameAttachment")
+	if attachment then
+		local fire = attachment:FindFirstChild("SansBlueFire")
+		local emitter = attachment:FindFirstChild("BlueFlameParticles")
+		local light = attachment:FindFirstChild("EyeLight")
+		if fire then fire.Enabled = enabled end
+		if emitter then emitter.Enabled = enabled end
+		if light then light.Enabled = enabled end
+	end
+end
+
+local function setupCharacter(character)
+	local humanoid = character:WaitForChild("Humanoid", 5)
+	local rootPart = character:WaitForChild("HumanoidRootPart", 5)
+	if not humanoid or not rootPart then return end
+	
+	local backpack = player:WaitForChild("Backpack", 5)
+	local playerGui = player:WaitForChild("PlayerGui", 5)
+
+	setupEyeFlame(character)
+	humanoid.WalkSpeed = WALK_SPEED
+
+	local function removeAnimate()
+		local animate = character:FindFirstChild("Animate")
+		if animate then animate:Destroy() end
+	end
+	removeAnimate()
+	character.ChildAdded:Connect(function(obj)
+		if obj.Name == "Animate" then task.wait(); removeAnimate() end
+	end)
+
+	local animator = humanoid:FindFirstChildOfClass("Animator") or Instance.new("Animator", humanoid)
+	local function loadAnim(id)
+		local a = Instance.new("Animation")
+		a.AnimationId = id
+		local track = nil
+		pcall(function() track = animator:LoadAnimation(a) end)
+		return track
+	end
+
+	local idleTrack = loadAnim("rbxassetid://84035025835976")
+	local secondIdleTrack = loadAnim("rbxassetid://122179039841175")
+	local walkTrack = loadAnim("rbxassetid://105943784483613")
+	local runTrack = loadAnim("rbxassetid://118323205051836")
+	local emoteTracks = {
+		loadAnim("rbxassetid://78181028622241"),
+		loadAnim("rbxassetid://89800553037767")
+	}
+
+	if idleTrack then idleTrack.Priority = Enum.AnimationPriority.Idle; idleTrack.Looped = true end
+	if secondIdleTrack then secondIdleTrack.Priority = Enum.AnimationPriority.Idle; secondIdleTrack.Looped = true end
+	if walkTrack then walkTrack.Priority = Enum.AnimationPriority.Movement; walkTrack.Looped = true end
+	if runTrack then runTrack.Priority = Enum.AnimationPriority.Movement; runTrack.Looped = true end
+	if emoteTracks[1] then emoteTracks[1].Priority = Enum.AnimationPriority.Action; emoteTracks[1].Looped = false end
+	if emoteTracks[2] then emoteTracks[2].Priority = Enum.AnimationPriority.Action; emoteTracks[2].Looped = true end
+
+	local playingEmote = false
+	local isDodging = false
+	local usingAfk = false
+
+	local function stopMovement()
+		if idleTrack then idleTrack:Stop() end
+		if secondIdleTrack then secondIdleTrack:Stop() end
+		if walkTrack then walkTrack:Stop() end
+		if runTrack then runTrack:Stop() end
+	end
+
+	local function stopEmotes()
+		for _, track in pairs(emoteTracks) do 
+			if track then track:Stop() end 
+		end
+		playingEmote = false
+	end
+
+	local music = Instance.new("Sound")
+	music.Name = "BackgroundMusic"; music.SoundId = "rbxassetid://140630164888504"
+	music.Volume = 4.1; music.Looped = true; music.PlaybackSpeed = 0.05
+	music.Parent = character
+	music:Play()
+
+	local oldGui = playerGui:FindFirstChild("MusicControlGUI"); if oldGui then oldGui:Destroy() end
+	local oldMain = playerGui:FindFirstChild("MainGUI"); if oldMain then oldMain:Destroy() end
+	local oldTele = playerGui:FindFirstChild("TeleportGui"); if oldTele then oldTele:Destroy() end
+
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "MusicControlGUI"; screenGui.ResetOnSpawn = false; screenGui.Parent = playerGui
+
+	local function createUndertaleButton(size, position, text, parent)
+		local btn = Instance.new("TextButton")
+		btn.Size = size; btn.Position = position; btn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+		btn.BorderColor3 = Color3.fromRGB(255, 255, 255); btn.BorderSizePixel = 3; btn.Text = "" 
+		btn.AutoButtonColor = false; btn.Parent = parent
+
+		local soulIcon = Instance.new("TextLabel")
+		soulIcon.Size = UDim2.new(0, 18, 0, 18); soulIcon.Position = UDim2.new(0, 6, 0.5, -9)
+		soulIcon.BackgroundTransparency = 1; soulIcon.Text = "♥"; soulIcon.TextColor3 = Color3.fromRGB(255, 255, 255) 
+		soulIcon.Font = Enum.Font.Arcade; soulIcon.TextSize = 18; soulIcon.Rotation = 180
+		soulIcon.Visible = false; soulIcon.Parent = btn
+
+		local btnLabel = Instance.new("TextLabel")
+		btnLabel.Size = UDim2.new(1, -26, 1, 0); btnLabel.Position = UDim2.new(0, 24, 0, 0)
+		btnLabel.BackgroundTransparency = 1; btnLabel.Text = text; btnLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+		btnLabel.Font = Enum.Font.Arcade; btnLabel.TextSize = 13; btnLabel.TextXAlignment = Enum.TextXAlignment.Left
+		btnLabel.Parent = btn
+
+		btn.MouseEnter:Connect(function()
+			btn.BorderColor3 = Color3.fromRGB(255, 255, 0); btnLabel.TextColor3 = Color3.fromRGB(255, 255, 0); soulIcon.Visible = true 
+		end)
+		btn.MouseLeave:Connect(function()
+			btn.BorderColor3 = Color3.fromRGB(255, 255, 255); btnLabel.TextColor3 = Color3.fromRGB(255, 255, 255); soulIcon.Visible = false 
+		end)
+		return btn
+	end
+
+	local musicButton = createUndertaleButton(UDim2.new(0, 95, 0, 38), UDim2.new(1, -115, 0, 20), "MUSIC", screenGui)
+	local musicEnabled = true
+	musicButton.MouseButton1Click:Connect(function()
+		local label = musicButton:FindFirstChildOfClass("TextLabel") 
+		if musicEnabled then
+			music:Stop(); musicEnabled = false; if label then label.Text = "MUTE" end
+		else
+			music.TimePosition = 0; music:Play(); musicEnabled = true; if label then label.Text = "MUSIC" end
+		end
+	end)
+
+	local emoteButton = createUndertaleButton(UDim2.new(0, 95, 0, 38), UDim2.new(1, -220, 0, 20), "ACT", screenGui)
+
+	local wheel = Instance.new("Frame")
+	wheel.Size = UDim2.new(0, 350, 0, 350)
+	wheel.Position = UDim2.new(0.5, -175, 0.5, -175)
+	wheel.BackgroundTransparency = 1; wheel.ZIndex = 10; wheel.Visible = false; wheel.Parent = screenGui
+
+	local aspectConstraint = Instance.new("UIAspectRatioConstraint")
+	aspectConstraint.AspectRatio = 1; aspectConstraint.Parent = wheel
+
+	local pixelCircleBackground = Instance.new("ImageLabel")
+	pixelCircleBackground.Size = UDim2.new(1, 0, 1, 0); pixelCircleBackground.BackgroundTransparency = 1
+	pixelCircleBackground.Image = "rbxassetid://129667682209476"; pixelCircleBackground.ScaleType = Enum.ScaleType.Fit; pixelCircleBackground.ZIndex = 10; pixelCircleBackground.Parent = wheel
+
+	local centerSoul = Instance.new("TextLabel")
+	centerSoul.Size = UDim2.new(0, 30, 0, 30); centerSoul.AnchorPoint = Vector2.new(0.5, 0.5) 
+	centerSoul.Position = UDim2.new(0.5, 0, 0.5, 0); centerSoul.BackgroundTransparency = 1
+	centerSoul.Text = "♥"; centerSoul.TextColor3 = Color3.fromRGB(255, 255, 255) 
+	centerSoul.Font = Enum.Font.Arcade; centerSoul.TextSize = 26; centerSoul.Rotation = 180; centerSoul.ZIndex = 12; centerSoul.Parent = wheel
+
+	local slots = {}
+	local icons = { "rbxassetid://116726316732152", "rbxassetid://101778928083710" }
+	local slotPositions = { UDim2.new(0.3, 0, 0.5, 0), UDim2.new(0.7, 0, 0.5, 0) }
+
+	for i = 1, 2 do
+		local slotHolder = Instance.new("Frame")
+		slotHolder.Size = UDim2.new(0, 70, 0, 70); slotHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+		slotHolder.Position = slotPositions[i]; slotHolder.BackgroundTransparency = 1; slotHolder.ZIndex = 11; slotHolder.Parent = wheel
+		
+		local slotIndicator = Instance.new("ImageLabel")
+		slotIndicator.Size = UDim2.new(1, 0, 1, 0); slotIndicator.AnchorPoint = Vector2.new(0.5, 0.5)
+		slotIndicator.Position = UDim2.new(0.5, 0, 0.5, 0); slotIndicator.BackgroundTransparency = 1
+		slotIndicator.Image = "rbxassetid://134015694"; slotIndicator.ImageColor3 = Color3.fromRGB(255, 255, 255)
+		slotIndicator.ImageTransparency = 0.85; slotIndicator.ZIndex = 10; slotIndicator.Parent = slotHolder
+
+		local icon = Instance.new("ImageButton")
+		icon.Size = UDim2.new(0.85, 0, 0.85, 0); icon.AnchorPoint = Vector2.new(0.5, 0.5)
+		icon.Position = UDim2.new(0.5, 0, 0.5, 0); icon.BackgroundTransparency = 1
+		icon.Image = icons[i]; icon.ScaleType = Enum.ScaleType.Fit; icon.ZIndex = 12; icon.Parent = slotHolder
+		table.insert(slots, icon)
+
+		icon.MouseEnter:Connect(function()
+			slotIndicator.ImageColor3 = Color3.fromRGB(255, 255, 0); slotIndicator.ImageTransparency = 0.4; centerSoul.TextColor3 = Color3.fromRGB(255, 255, 0) 
+		end)
+		icon.MouseLeave:Connect(function()
+			slotIndicator.ImageColor3 = Color3.fromRGB(255, 255, 255); slotIndicator.ImageTransparency = 0.85; centerSoul.TextColor3 = Color3.fromRGB(255, 255, 255) 
+		end)
+	end
+
+	emoteButton.MouseButton1Click:Connect(function() wheel.Visible = not wheel.Visible end)
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "MainGUI"; gui.ResetOnSpawn = false; gui.Parent = playerGui
+	local holder = Instance.new("Frame")
+	holder.Size = UDim2.fromScale(0.11, 0.07); holder.Position = UDim2.fromScale(0.78, 0.6)
+	holder.BackgroundTransparency = 1; holder.Parent = gui
+
+	local runButton = createUndertaleButton(UDim2.new(1, 0, 1, 0), UDim2.new(0, 0, 0, 0), "RUN", holder)
+	runButton.MouseButton1Down:Connect(function() if playingEmote then stopEmotes() end; humanoid.WalkSpeed = RUN_SPEED end)
+	runButton.MouseButton1Up:Connect(function() humanoid.WalkSpeed = WALK_SPEED end)
+
+	local function playEmote(id)
+		if isDodging then return end
+		stopMovement(); stopEmotes()
+		local track = emoteTracks[id]
+		if not track then return end
+		
+		playingEmote = true; wheel.Visible = false; track:Play()
+		if id ~= 2 then
+			task.spawn(function()
+				track.Stopped:Wait()
+				if playingEmote then
+					playingEmote = false
+					if humanoid.MoveDirection.Magnitude <= 0 and idleTrack then idleTrack:Play() end
+				end
+			end)
+		end
+	end
+	for i, slot in pairs(slots) do slot.MouseButton1Click:Connect(function() playEmote(i) end) end
+
+	for _, oldTool in pairs({"Teleport", "Dodge", "Telekinesis"}) do
+		local old = backpack:FindFirstChild(oldTool); if old then old:Destroy() end
+	end
+
+	local teleGui = Instance.new("ScreenGui", playerGui)
+	teleGui.Name = "TeleportGui"
+	local blackFrame = Instance.new("Frame", teleGui)
+	blackFrame.Size = UDim2.new(1, 0, 1, 0); blackFrame.BackgroundColor3 = Color3.new(0, 0, 0)
+	blackFrame.Visible = false; blackFrame.ZIndex = 999
+
+	local teleportTool = Instance.new("Tool", backpack)
+	teleportTool.Name = "Teleport"; teleportTool.RequiresHandle = false
+	local tpIn = Instance.new("Sound", rootPart); tpIn.SoundId = "rbxassetid://72387717276827"; tpIn.Volume = 2
+	local tpOut = Instance.new("Sound", rootPart); tpOut.SoundId = "rbxassetid://72387717276827"; tpOut.Volume = 2
+	
+	local teleporting = false
+	teleportTool.Activated:Connect(function()
+		if teleporting or isDodging then return end
+		stopEmotes(); teleporting = true; tpIn:Play()
+		blackFrame.Visible = true; task.wait(0.2)
+		rootPart.CFrame = CFrame.new(mouse.Hit.Position + Vector3.new(0, 3, 0))
+		task.wait(0.15)
+		tpOut:Play(); blackFrame.Visible = false; teleporting = false
+	end)
+
+	local dodgeTool = Instance.new("Tool", backpack)
+	dodgeTool.Name = "Dodge"; dodgeTool.RequiresHandle = false; dodgeTool.CanBeDropped = false
+	
+	local DODGE_POWER = 200; local DODGE_DURATION = 0.25; local COOLDOWN = 0.5; local canDodge = true
+
+	dodgeTool.Activated:Connect(function()
+		if not canDodge or humanoid.Health <= 0 then return end
+		canDodge = false; isDodging = true
+		if walkTrack then walkTrack:Stop() end; if runTrack then runTrack:Stop() end
+		if idleTrack and not idleTrack.IsPlaying then idleTrack:Play() end
+
+		local lookVector = rootPart.CFrame.LookVector
+		local leftVector = Vector3.new(-lookVector.Z, 0, lookVector.X).Unit
+		rootPart.AssemblyLinearVelocity = rootPart.AssemblyLinearVelocity + (leftVector * DODGE_POWER)
+
+		local bGui = Instance.new("BillboardGui", rootPart)
+		bGui.Size = UDim2.new(4, 0, 2, 0); bGui.StudsOffset = Vector3.new(0, 3, 0); bGui.AlwaysOnTop = true
+		local img = Instance.new("ImageLabel", bGui)
+		img.Size = UDim2.new(1, 0, 1, 0); img.Image = "rbxassetid://13353257846"; img.BackgroundTransparency = 1
+		
+		TweenService:Create(bGui, TweenInfo.new(0.8), {StudsOffset = Vector3.new(0, 6, 0)}):Play()
+		TweenService:Create(img, TweenInfo.new(0.8), {ImageTransparency = 1}):Play()
+		task.delay(0.8, function() if bGui then bGui:Destroy() end end)
+		task.delay(DODGE_DURATION, function() isDodging = false end)
+		task.delay(COOLDOWN, function() canDodge = true end)
+	end)
+
+	humanoid.Running:Connect(function(speed)
+		if speed > 0.5 and playingEmote then stopEmotes() end
+		if isDodging then return end 
+		if speed > 25 then
+			if runTrack and not runTrack.IsPlaying then runTrack:Play(); if walkTrack then walkTrack:Stop() end; if idleTrack then idleTrack:Stop() end; if secondIdleTrack then secondIdleTrack:Stop() end end
+			usingAfk = false
+		elseif speed > 0.1 then
+			if walkTrack and not walkTrack.IsPlaying then walkTrack:Play(); if runTrack then runTrack:Stop() end; if idleTrack then idleTrack:Stop() end; if secondIdleTrack then secondIdleTrack:Stop() end end
+			usingAfk = false
+		else
+			if walkTrack then walkTrack:Stop() end; if runTrack then runTrack:Stop() end
+			if usingAfk then
+				if secondIdleTrack and not secondIdleTrack.IsPlaying then secondIdleTrack:Play() end
+			else
+				if idleTrack and not idleTrack.IsPlaying and not playingEmote then idleTrack:Play() end
+			end
+		end
+	end)
+
+	local telekinesisTool = Instance.new("Tool", backpack)
+	telekinesisTool.Name = "Telekinesis"
+	local teleHandle = Instance.new("Part", telekinesisTool)
+	teleHandle.Name = "Handle"; teleHandle.Size = Vector3.new(1,1,1); teleHandle.Transparency = 1 
+	teleHandle.CanCollide = false; teleHandle.Massless = true
+
+	local object = nil
+	local mousedown = false
+	local dist = 15
+	local targetRotation = CFrame.new()
+
+	local teleSound = Instance.new("Sound", rootPart); teleSound.SoundId = "rbxassetid://1092093337"; teleSound.Volume = 1
+	local grabSound = Instance.new("Sound", rootPart); grabSound.SoundId = "rbxassetid://129017941840552"; grabSound.Volume = 1.5
+
+	local alignPos = Instance.new("AlignPosition")
+	alignPos.Mode = Enum.PositionAlignmentMode.OneAttachment
+	alignPos.MaxForce = 1e6; alignPos.MaxVelocity = 250; alignPos.Responsiveness = 80
+
+	local alignRot = Instance.new("AlignOrientation")
+	alignRot.Mode = Enum.OrientationAlignmentMode.OneAttachment
+	alignRot.MaxTorque = 1e6; alignRot.MaxAngularVelocity = 100; alignRot.Responsiveness = 80
+
+	local currentAttachment = nil
+	local renderConnection = nil
+	local originalCanCollideStates = {}
+	local toolConnections = {}
+
+	local function resetTelekinesis()
+		mousedown = false; targetRotation = CFrame.new()
+		alignPos.Parent = nil; alignRot.Parent = nil
+		if currentAttachment then currentAttachment:Destroy(); currentAttachment = nil end
+
+		if object and object.Parent then
+			for part, state in pairs(originalCanCollideStates) do
+				if part and part.Parent then pcall(function() part.CanCollide = state end) end
+			end
+		end
+		object = nil
+		originalCanCollideStates = {}
+		if renderConnection then renderConnection:Disconnect(); renderConnection = nil end
+		toggleEyeFlame(character, false)
+	end
+
+	local function onKeyDown(key)
+		local k = key:lower()
+		if k == "q" then if dist >= 5 then dist -= 5 end
+		elseif k == "e" then dist += 5
+		elseif k == "y" then dist = 100
+		elseif k == "j" then dist = 5000
+		elseif k == "x" then dist = 15
+		elseif k == "u" and object then targetRotation = targetRotation * CFrame.Angles(0, math.rad(45), 0)
+		elseif k == "p" and object then
+			local mass = object.AssemblyMass
+			object:ApplyImpulse(Vector3.new(0, mass * 200, 0))
+			resetTelekinesis()
+		elseif k == "l" and object then targetRotation = CFrame.new()
+		end
+	end
+
+	local function startRenderLoop()
+		if renderConnection then renderConnection:Disconnect() end
+		renderConnection = RunService.RenderStepped:Connect(function()
+			if not mousedown then return end
+			local origin = teleHandle.Position; local targetPos = mouse.Hit.Position
+			if (origin - targetPos).Magnitude < 0.1 then return end
+			
+			if object ~= nil then
+				if object.Parent and object:IsA("BasePart") then
+					alignPos.Position = origin + CFrame.new(origin, targetPos).LookVector * dist
+					alignRot.CFrame = CFrame.new(object.Position) * targetRotation
+				else
+					resetTelekinesis()
+				end
+			end
+		end)
+	end
+
+	local function onButton1Down()
+		if mousedown then return end
+		mousedown = true; startRenderLoop()
+		task.spawn(function()
+			while mousedown do
+				local target = mouse.Target
+				if target and target:IsA("BasePart") and target.CanCollide and not target.Anchored then
+					object = target; dist = (object.Position - teleHandle.Position).Magnitude
+					
+					originalCanCollideStates[object] = object.CanCollide; object.CanCollide = false
+					for _, p in pairs(object.Parent:GetChildren()) do
+						if p:IsA("BasePart") then originalCanCollideStates[p] = p.CanCollide; p.CanCollide = false end
+					end
+					
+					currentAttachment = Instance.new("Attachment", object)
+					alignPos.Attachment0 = currentAttachment; alignPos.Parent = object
+					alignRot.Attachment0 = currentAttachment; alignRot.Parent = object
+					
+					grabSound:Play(); toggleEyeFlame(character, true)
+					break
+				end
+				RunService.Heartbeat:Wait()
+			end
+		end)
+	end
+
+	telekinesisTool.Equipped:Connect(function()
+		teleSound:Play()
+		table.insert(toolConnections, mouse.Button1Down:Connect(onButton1Down))
+		table.insert(toolConnections, mouse.KeyDown:Connect(onKeyDown))
+		table.insert(toolConnections, mouse.Button1Up:Connect(resetTelekinesis))
+	end)
+	
+	telekinesisTool.Unequipped:Connect(function()
+		resetTelekinesis()
+		for _, conn in pairs(toolConnections) do conn:Disconnect() end
+		toolConnections = {}
+	end)
+
+	humanoid.Died:Connect(function()
+		resetTelekinesis(); toggleEyeFlame(character, false)
+		if telekinesisTool then telekinesisTool:Destroy() end
+		if screenGui then screenGui:Destroy() end
+		if gui then gui:Destroy() end
+		if teleGui then teleGui:Destroy() end
+	end)
+
+	if idleTrack then idleTrack:Play() end
+end
+
+if player.Character then task.spawn(setupCharacter, player.Character) end
+player.CharacterAdded:Connect(setupCharacter)
