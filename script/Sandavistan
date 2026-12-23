@@ -1,0 +1,138 @@
+-- LocalScript: ใส่ใน StarterPlayer > StarterPlayerScripts
+-- กด Q (PC) หรือปุ่ม SANDY (มือถือ) เพื่อเปิด/ปิด
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+local Debris = game:GetService("Debris")
+local SoundService = game:GetService("SoundService")
+local CAS = game:GetService("ContextActionService")
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+local SOUND_ID = "rbxassetid://139505905861032"
+local DURATION = 8        -- ระยะเวลาใช้ (วินาที)
+local COOLDOWN = 5        -- คูลดาวน์
+local SPEED_MULT = 3      -- ตัวคูณความเร็ว
+local FOV_ADD = 20
+local TRAIL_GAP = 0.05    -- ความถี่ภาพติดตา
+local TRAIL_LIFE = 0.5
+
+local sound = Instance.new("Sound")
+sound.SoundId = SOUND_ID
+sound.Volume = 1
+sound.Parent = SoundService
+
+local tint = Instance.new("ColorCorrectionEffect")
+tint.Name = "SandevistanTint"
+tint.Parent = Lighting
+
+local active, readyAt = false, 0
+local conn, humanoid, oldSpeed, oldFov, diedConn
+local session = 0
+
+local function afterImage(char, hue)
+	local model = Instance.new("Model")
+	for _, part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" and part.Transparency < 1 then
+			local archivable = part.Archivable
+			part.Archivable = true
+			local ghost = part:Clone()
+			part.Archivable = archivable
+
+			for _, child in ipairs(ghost:GetChildren()) do
+				if child:IsA("SpecialMesh") then
+					child.TextureId = ""
+				else
+					child:Destroy()
+				end
+			end
+			if ghost:IsA("MeshPart") then
+				ghost.TextureID = ""
+			end
+
+			ghost.Anchored = true
+			ghost.CanCollide = false
+			ghost.CanTouch = false
+			ghost.CanQuery = false
+			ghost.CastShadow = false
+			ghost.Material = Enum.Material.Neon
+			ghost.Color = Color3.fromHSV(hue, 1, 1)
+			ghost.Transparency = 0.4
+			ghost.Parent = model
+			TweenService:Create(ghost, TweenInfo.new(TRAIL_LIFE), {Transparency = 1}):Play()
+		end
+	end
+	model.Parent = camera
+	Debris:AddItem(model, TRAIL_LIFE)
+end
+
+local function stop()
+	if not active then return end
+	active = false
+	readyAt = os.clock() + COOLDOWN
+
+	if conn then conn:Disconnect() end
+	if diedConn then diedConn:Disconnect() end
+	if humanoid then humanoid.WalkSpeed = oldSpeed end
+	sound:Stop()
+
+	local info = TweenInfo.new(0.3)
+	TweenService:Create(camera, info, {FieldOfView = oldFov}):Play()
+	TweenService:Create(tint, info, {
+		TintColor = Color3.new(1, 1, 1),
+		Saturation = 0,
+		Contrast = 0,
+	}):Play()
+end
+
+local function start()
+	if active or os.clock() < readyAt then return end
+	local char = player.Character
+	humanoid = char and char:FindFirstChildOfClass("Humanoid")
+	if not humanoid or humanoid.Health <= 0 then return end
+
+	active = true
+	session += 1
+	local mySession = session
+
+	oldSpeed = humanoid.WalkSpeed
+	oldFov = camera.FieldOfView
+	humanoid.WalkSpeed = oldSpeed * SPEED_MULT
+	sound:Play()
+
+	local info = TweenInfo.new(0.25)
+	TweenService:Create(camera, info, {FieldOfView = oldFov + FOV_ADD}):Play()
+	TweenService:Create(tint, info, {
+		TintColor = Color3.fromRGB(170, 255, 200),
+		Saturation = -0.4,
+		Contrast = 0.25,
+	}):Play()
+
+	local timer, hue = 0, 0.35
+	conn = RunService.Heartbeat:Connect(function(dt)
+		timer += dt
+		if timer >= TRAIL_GAP then
+			timer = 0
+			hue = (hue + 0.04) % 1
+			afterImage(char, hue)
+		end
+	end)
+	diedConn = humanoid.Died:Connect(stop)
+
+	task.delay(DURATION, function()
+		if session == mySession then stop() end
+	end)
+end
+
+player.CharacterRemoving:Connect(stop)
+
+CAS:BindAction("Sandevistan", function(_, state)
+	if state == Enum.UserInputState.Begin then
+		if active then stop() else start() end
+	end
+	return Enum.ContextActionResult.Sink
+end, true, Enum.KeyCode.Q)
+CAS:SetTitle("Sandevistan", "SANDY")
