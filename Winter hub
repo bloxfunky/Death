@@ -1,0 +1,3438 @@
+--========================================================--
+--                  ❄ WINTER HUB V13 ❄
+--         COMPLETE COMBINED BUILD + AUTO SAVE
+--         + CRT LOADING SCREEN (GLITCH STYLE) + TOOL TAB
+--         + RICHIE PORT + INFINITY ZOOM + IMAGE ICONS
+--         + XDXD MOBILE FLY + UI STYLES + 10 LANGUAGES
+--         + BUTTON OUTLINE + CLICK SOUND PACKS + SPIN LOGO
+--         + AUTO COLLECT + CONFIG MANAGER + EXTRAS SLOTS
+--
+-- Developers:
+-- IQ Master of goon
+-- Winter Super 67
+--========================================================--
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local SoundService = game:GetService("SoundService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+local HttpService = game:GetService("HttpService")
+local VirtualUser = game:GetService("VirtualUser")
+local TeleportService = game:GetService("TeleportService")
+local StatsService = game:GetService("Stats")
+local Debris = game:GetService("Debris")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local function RGB(r, g, b) return Color3.fromRGB(r, g, b) end
+
+--========================================================--
+-- 0. LOADING SCREEN (CRT SCANLINES + GLITCH STREAKS)
+--========================================================--
+
+do
+	local STARTUP_SOUND_ID = 0 -- ใส่ Sound ID เสียงเริ่มต้น (0 = ไม่เล่นเสียง)
+
+	local function mk(class, parent, props)
+		local o = Instance.new(class)
+		for k, v in pairs(props) do o[k] = v end
+		o.Parent = parent
+		return o
+	end
+
+	local oldIntro = PlayerGui:FindFirstChild("WinterIntro")
+	if oldIntro then oldIntro:Destroy() end
+
+	local gui = mk("ScreenGui", PlayerGui, {Name = "WinterIntro", IgnoreGuiInset = true, ResetOnSpawn = false, DisplayOrder = 1000})
+	local root = mk("CanvasGroup", gui, {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundColor3 = RGB(8, 12, 20),
+		BackgroundTransparency = .12,
+		GroupTransparency = 1,
+	})
+
+	local function tween(o, t, p)
+		local a = TweenService:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), p)
+		a:Play()
+		return a
+	end
+
+	local function label(s, y, h, size, color)
+		return mk("TextLabel", root, {
+			AnchorPoint = Vector2.new(.5, .5),
+			Position = UDim2.fromScale(.5, y),
+			Size = UDim2.new(.9, 0, 0, h),
+			BackgroundTransparency = 1,
+			Text = s,
+			TextColor3 = color,
+			TextSize = size,
+			Font = Enum.Font.GothamBold,
+			ZIndex = 2,
+		})
+	end
+
+	local green, white, rng = RGB(57, 229, 173), RGB(240, 245, 255), Random.new()
+
+	local glitchIds = {
+		"rbxassetid://131507757356742",
+		"rbxassetid://140043289814504",
+		"rbxassetid://129687541350237",
+	}
+	local glitchPool = {}
+	for i, id in ipairs(glitchIds) do
+		glitchPool[i] = mk("Sound", gui, {SoundId = id, Volume = .12})
+	end
+	local function playGlitch()
+		local s = glitchPool[rng:NextInteger(1, #glitchPool)]
+		if s then pcall(function() s:Play() end) end
+	end
+
+	local function streakColor(i)
+		return i % 2 == 0 and RGB(105, 100, 255) or RGB(40, 220, 220)
+	end
+
+	local streaks = {}
+	for i = 1, 26 do
+		local f = mk("Frame", root, {
+			Position = UDim2.fromScale(rng:NextNumber(-.4, 1), rng:NextNumber()),
+			Size = UDim2.new(rng:NextNumber(.08, .32), 0, 0, rng:NextInteger(2, 5)),
+			BackgroundColor3 = streakColor(i),
+			BorderSizePixel = 0,
+			BackgroundTransparency = .25,
+			ZIndex = 1,
+		})
+		mk("UICorner", f, {CornerRadius = UDim.new(1, 0)})
+		mk("UIGradient", f, {Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(1, 0),
+		})})
+		streaks[i] = {f = f, s = rng:NextNumber(.15, .65), idx = i}
+	end
+
+	label("winter", .39, 100, 76, green)
+	label("winter hub v13", .50, 42, 30, white)
+
+	local track = mk("Frame", root, {
+		AnchorPoint = Vector2.new(.5, .5),
+		Position = UDim2.fromScale(.5, .59),
+		Size = UDim2.new(.42, 0, 0, 6),
+		BackgroundColor3 = RGB(45, 55, 70),
+		BorderSizePixel = 0,
+		ZIndex = 2,
+	})
+	mk("UICorner", track, {CornerRadius = UDim.new(1, 0)})
+	local fill = mk("Frame", track, {Size = UDim2.fromScale(0, 1), BackgroundColor3 = green, BorderSizePixel = 0, ZIndex = 3})
+	mk("UICorner", fill, {CornerRadius = UDim.new(1, 0)})
+
+	local percent = label("0%", .63, 26, 18, white)
+	local status = label("INITIALIZING INTERFACE", .68, 24, 13, green)
+	label("Made by winter hub v13", .76, 26, 15, white)
+
+	local cam = workspace.CurrentCamera
+	local screenH = cam and cam.ViewportSize.Y or 1080
+	local scan = mk("Frame", root, {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 10, ClipsDescendants = true})
+	mk("UIListLayout", scan, {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder})
+	for i = 1, math.ceil(screenH / 4) + 1 do
+		mk("Frame", scan, {
+			Size = UDim2.new(1, 0, 0, 2),
+			BackgroundColor3 = Color3.new(0, 0, 0),
+			BackgroundTransparency = .72,
+			BorderSizePixel = 0,
+			LayoutOrder = i,
+		})
+	end
+
+	local band = mk("Frame", root, {
+		Size = UDim2.new(1, 0, .18, 0),
+		Position = UDim2.fromScale(0, -.2),
+		BackgroundColor3 = RGB(190, 255, 240),
+		BackgroundTransparency = .93,
+		BorderSizePixel = 0,
+		ZIndex = 11,
+	})
+	mk("UIGradient", band, {
+		Rotation = 90,
+		Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 1),
+			NumberSequenceKeypoint.new(.5, 0),
+			NumberSequenceKeypoint.new(1, 1),
+		}),
+	})
+
+	local startup
+	if STARTUP_SOUND_ID > 0 then
+		startup = mk("Sound", gui, {SoundId = "rbxassetid://" .. STARTUP_SOUND_ID, Volume = .35})
+		startup:Play()
+	end
+
+	tween(root, .65, {GroupTransparency = 0})
+	local start = os.clock()
+
+	local STEP = 0.05
+	local stepAcc = 0
+	local nextCheck = 0.5
+	local burstEnd = 0
+	local inBurst = false
+
+	local function endBurst()
+		inBurst = false
+		root.Position = UDim2.fromScale(0, 0)
+		for _, s in ipairs(streaks) do
+			s.f.BackgroundColor3 = streakColor(s.idx)
+			s.f.BackgroundTransparency = .25
+		end
+	end
+
+	local conn
+	conn = RunService.RenderStepped:Connect(function(dt)
+		if not gui.Parent then conn:Disconnect() return end
+		local t = os.clock() - start
+
+		stepAcc += dt
+		if stepAcc >= STEP then
+			local st = stepAcc
+			stepAcc = 0
+			for _, s in ipairs(streaks) do
+				local p = s.f.Position
+				local x = p.X.Scale + s.s * st
+				if x > 1.05 then x = -s.f.Size.X.Scale end
+				s.f.Position = UDim2.fromScale(x, p.Y.Scale)
+			end
+		end
+
+		if not inBurst and t >= nextCheck then
+			nextCheck = t + 0.5
+			if rng:NextNumber() < 0.55 then
+				inBurst = true
+				burstEnd = t + rng:NextNumber(0.1, 0.4)
+				playGlitch()
+				for _, s in ipairs(streaks) do
+					if rng:NextNumber() < 0.4 then
+						s.f.Position = UDim2.fromScale(s.f.Position.X.Scale, rng:NextNumber())
+						s.f.BackgroundColor3 = Color3.new(1, 1, 1)
+						s.f.BackgroundTransparency = 0
+					end
+				end
+			end
+		end
+		if inBurst then
+			if t >= burstEnd then
+				endBurst()
+			else
+				local off = rng:NextInteger(4, 12)
+				root.Position = UDim2.fromOffset(
+					rng:NextInteger(0, 1) == 0 and -off or off,
+					rng:NextInteger(0, 1) == 0 and -off or off
+				)
+			end
+		end
+
+		band.Position = UDim2.fromScale(0, ((t / 2.5) % 1) * 1.4 - .2)
+		band.BackgroundTransparency = .91 + rng:NextNumber(0, .05)
+		scan.Position = UDim2.fromOffset(0, math.floor(t * 20) % 4)
+
+		local a = math.clamp(t / 3.8, 0, 1)
+		local p = a * a * (3 - 2 * a)
+		fill.Size = UDim2.fromScale(p, 1)
+		percent.Text = math.floor(p * 100) .. "%"
+		status.Text = a < .33 and "INITIALIZING INTERFACE"
+			or a < .75 and "PREPARING DASHBOARD"
+			or a < 1 and "FINALIZING"
+			or "SYSTEM ONLINE"
+	end)
+
+	task.wait(4.2)
+	if inBurst then endBurst() end
+	if gui.Parent then tween(root, .65, {GroupTransparency = 1}).Completed:Wait() end
+	if conn.Connected then conn:Disconnect() end
+	if startup then startup:Stop() end
+	gui:Destroy()
+end
+
+--========================================================--
+-- 1. FILE SYSTEM & AUTO SAVE (SETTINGS & SONGS)
+--========================================================--
+
+local SAVE_DIR = "WinterHubV13"
+local SONGS_FILE = SAVE_DIR .. "/songs.json"
+local SETTINGS_FILE = SAVE_DIR .. "/settings.json"
+
+local function CanUseFileSystem()
+	return type(writefile) == "function"
+		and type(readfile) == "function"
+		and type(isfile) == "function"
+end
+
+local function EnsureFolder()
+	if type(makefolder) == "function" and type(isfolder) == "function" then
+		pcall(function()
+			if not isfolder(SAVE_DIR) then
+				makefolder(SAVE_DIR)
+			end
+		end)
+	end
+end
+
+local function SaveSongsToDisk(songsTable)
+	shared.__WinterSavedSongs = songsTable
+	if not CanUseFileSystem() then return false end
+	EnsureFolder()
+	return pcall(function()
+		writefile(SONGS_FILE, HttpService:JSONEncode(songsTable))
+	end)
+end
+
+local function LoadSongsFromDisk()
+	if CanUseFileSystem() then
+		local exists = false
+		pcall(function() exists = isfile(SONGS_FILE) end)
+		if exists then
+			local ok, decoded = pcall(function()
+				return HttpService:JSONDecode(readfile(SONGS_FILE))
+			end)
+			if ok and type(decoded) == "table" then
+				shared.__WinterSavedSongs = decoded
+				return decoded
+			end
+		end
+	end
+	shared.__WinterSavedSongs = shared.__WinterSavedSongs or {}
+	return shared.__WinterSavedSongs
+end
+
+local Settings = {
+	ThemeColor = RGB(0, 200, 255),
+	TextColor = RGB(255, 255, 255),
+	SoundEnabled = true,
+	Notifications = true,
+	ShowStats = true,
+	BackgroundTransparency = 15,
+	UIScale = 1,
+	FontSize = 13,
+	FontType = Enum.Font.SourceSansBold,
+	BackgroundImage = "rbxassetid://17070916474",
+	PanicKeyName = "End",
+
+	Language = 1,
+	UIStyle = 0,
+	OutlineMode = 1,
+	SoundPack = 1,
+
+	FlySpeed = 50,
+	WalkSpeed = 16,
+	JumpPower = 50,
+	Gravity = 196,
+	HitboxSize = 12,
+	FOV = 70,
+	SpinSpeed = 15,
+	TimeOfDay = 14,
+}
+
+local function SaveSettingsToDisk()
+	if not CanUseFileSystem() then return false end
+	EnsureFolder()
+	local payload = {
+		ThemeColor = {
+			math.floor(Settings.ThemeColor.R * 255 + 0.5),
+			math.floor(Settings.ThemeColor.G * 255 + 0.5),
+			math.floor(Settings.ThemeColor.B * 255 + 0.5),
+		},
+		SoundEnabled = Settings.SoundEnabled,
+		Notifications = Settings.Notifications,
+		ShowStats = Settings.ShowStats,
+		BackgroundTransparency = Settings.BackgroundTransparency,
+		UIScale = Settings.UIScale,
+		FontSize = Settings.FontSize,
+		FontTypeName = Settings.FontType.Name,
+		BackgroundImage = Settings.BackgroundImage,
+		PanicKeyName = Settings.PanicKeyName,
+		Language = Settings.Language,
+		UIStyle = Settings.UIStyle,
+		OutlineMode = Settings.OutlineMode,
+		SoundPack = Settings.SoundPack,
+	}
+	return pcall(function()
+		writefile(SETTINGS_FILE, HttpService:JSONEncode(payload))
+	end)
+end
+
+local function LoadSettingsFromDisk()
+	if not CanUseFileSystem() then return end
+	local exists = false
+	pcall(function() exists = isfile(SETTINGS_FILE) end)
+	if not exists then return end
+
+	local ok, data = pcall(function()
+		return HttpService:JSONDecode(readfile(SETTINGS_FILE))
+	end)
+	if not ok or type(data) ~= "table" then return end
+
+	if type(data.ThemeColor) == "table" and #data.ThemeColor == 3 then
+		Settings.ThemeColor = RGB(data.ThemeColor[1], data.ThemeColor[2], data.ThemeColor[3])
+	end
+	for _, k in ipairs({ "SoundEnabled", "Notifications", "ShowStats" }) do
+		if type(data[k]) == "boolean" then Settings[k] = data[k] end
+	end
+	for _, k in ipairs({ "BackgroundTransparency", "UIScale", "FontSize", "Language", "UIStyle", "OutlineMode", "SoundPack" }) do
+		if type(data[k]) == "number" then Settings[k] = data[k] end
+	end
+	if type(data.FontTypeName) == "string" and Enum.Font[data.FontTypeName] then
+		Settings.FontType = Enum.Font[data.FontTypeName]
+	end
+	if type(data.BackgroundImage) == "string" then Settings.BackgroundImage = data.BackgroundImage end
+	if type(data.PanicKeyName) == "string" and Enum.KeyCode[data.PanicKeyName] then
+		Settings.PanicKeyName = data.PanicKeyName
+	end
+end
+
+LoadSettingsFromDisk()
+local SavedSongs = LoadSongsFromDisk()
+
+--========================================================--
+-- STATE & CLEANUP
+--========================================================--
+
+local State = {
+	UI = true,
+	Fly = false,
+	AnimatedFly = false,
+	WalkSpeedOn = false,
+	JumpPowerOn = false,
+	InfiniteJump = false,
+	InfiniteZoom = false,
+	Noclip = false,
+	AutoJump = false,
+	AntiFling = false,
+	InfiniteHP = false,
+	ESP = false,
+	FullBright = false,
+	AntiAFK = false,
+	Invisible = false,
+	ClickTP = false,
+	Hitbox = false,
+	ShowHitbox = false,
+	TargetLock = false,
+	SpinBot = false,
+}
+
+local SelectedPlayer = ""
+local PanicKey = Enum.KeyCode[Settings.PanicKeyName] or Enum.KeyCode.End
+local HubAlive = true
+local Connections = {}
+local function TrackConn(c) table.insert(Connections, c) return c end
+
+for _, name in ipairs({ "WinterHubV11", "WinterHubV12", "WinterHubV13", "WinterPerf" }) do
+	local old = PlayerGui:FindFirstChild(name)
+	if old then old:Destroy() end
+end
+
+local function FindPlayerSmart(query)
+	if not query or query == "" then return nil end
+	local exact = Players:FindFirstChild(query)
+	if exact and exact ~= LocalPlayer then return exact end
+	local q = query:lower()
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and (p.Name:lower():find(q, 1, true) or p.DisplayName:lower():find(q, 1, true)) then
+			return p
+		end
+	end
+	return nil
+end
+
+--========================================================--
+-- CLICK SOUND (MULTI SOUND PACKS)
+--========================================================--
+
+local ClickSound = Instance.new("Sound")
+ClickSound.Name = "WinterClickSound"
+ClickSound.SoundId = "rbxassetid://137581129656194"
+ClickSound.Volume = 0.5
+ClickSound.Parent = SoundService
+
+local ClickPacks = {
+	{ "Winter",  { "rbxassetid://137581129656194" } },
+	{ "Classic", { "rbxasset://sounds/button.wav" } },
+	{ "Switch",  { "rbxasset://sounds/switch.mp3" } },
+	{ "Ping",    { "rbxasset://sounds/electronicpingshort.wav" } },
+	{ "Snap",    { "rbxasset://sounds/snap.mp3" } },
+	{ "Glitch",  { "rbxassetid://131507757356742", "rbxassetid://140043289814504", "rbxassetid://129687541350237" } },
+	{ "Mix",     { "rbxassetid://137581129656194", "rbxasset://sounds/button.wav", "rbxasset://sounds/switch.mp3", "rbxasset://sounds/electronicpingshort.wav", "rbxasset://sounds/snap.mp3" } },
+	{ "Custom",  {} },
+}
+ClickPacks.Pool = {}
+
+local function PlayClick()
+	if not Settings.SoundEnabled or not HubAlive then return end
+	local pack = ClickPacks[Settings.SoundPack] or ClickPacks[1]
+	local ids = #pack[2] > 0 and pack[2] or ClickPacks[1][2]
+	local id = ids[math.random(1, #ids)]
+	local s = ClickPacks.Pool[id]
+	if not s then
+		s = Instance.new("Sound")
+		s.Name = "WinterClick"
+		s.SoundId = id
+		s.Parent = SoundService
+		ClickPacks.Pool[id] = s
+	end
+	s.Volume = ClickSound.Volume
+	pcall(function() s:Play() end)
+end
+
+--========================================================--
+-- MADE IN HEAVEN (LOCAL VFX MODULE)
+--========================================================--
+
+local function PlayMadeInHeavenVFX(duration)
+	duration = duration or 3.5
+	local cam = workspace.CurrentCamera
+	local char = LocalPlayer.Character
+	local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart"))
+
+	local oldCC = Lighting:FindFirstChild("Winter_MadeInHeaven_CC")
+	if oldCC then oldCC:Destroy() end
+
+	local cc = Instance.new("ColorCorrectionEffect")
+	cc.Name = "Winter_MadeInHeaven_CC"
+	cc.Parent = Lighting
+	TweenService:Create(cc, TweenInfo.new(0.4), {
+		Brightness = 0.12,
+		Contrast = 0.18,
+		Saturation = -0.25,
+		TintColor = RGB(195, 225, 255),
+	}):Play()
+
+	if cam then
+		TweenService:Create(cam, TweenInfo.new(0.35, Enum.EasingStyle.Exponential), {
+			FieldOfView = math.min(Settings.FOV + 18, 110),
+		}):Play()
+	end
+
+	local att0, att1, beam, emitter
+	if root then
+		att0 = Instance.new("Attachment", root)
+		att0.Position = Vector3.new(0, 2.5, 0)
+		att1 = Instance.new("Attachment", root)
+		att1.Position = Vector3.new(0, -2.5, 0)
+
+		beam = Instance.new("Beam", root)
+		beam.Attachment0 = att0
+		beam.Attachment1 = att1
+		beam.FaceCamera = true
+		beam.LightEmission = 1
+		beam.Width0, beam.Width1 = 3, 3
+		beam.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, RGB(255, 255, 255)),
+			ColorSequenceKeypoint.new(0.5, RGB(140, 205, 255)),
+			ColorSequenceKeypoint.new(1, RGB(220, 175, 255)),
+		})
+
+		emitter = Instance.new("ParticleEmitter", root)
+		emitter.Color = beam.Color
+		emitter.LightEmission = 1
+		emitter.Rate = 60
+		emitter.Speed = NumberRange.new(8, 18)
+		emitter.Lifetime = NumberRange.new(0.35, 0.7)
+		emitter.SpreadAngle = Vector2.new(180, 180)
+		emitter.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.8), NumberSequenceKeypoint.new(1, 0) })
+	end
+
+	local sfx = Instance.new("Sound", root or workspace)
+	sfx.SoundId = "rbxassetid://4590662766"
+	sfx.Volume = 0.7
+	pcall(function() sfx:Play() end)
+	Debris:AddItem(sfx, 4)
+
+	task.delay(duration, function()
+		if emitter then emitter.Enabled = false Debris:AddItem(emitter, 1) end
+		if beam then beam:Destroy() end
+		if att0 then att0:Destroy() end
+		if att1 then att1:Destroy() end
+		if cam then
+			TweenService:Create(cam, TweenInfo.new(0.5), { FieldOfView = Settings.FOV }):Play()
+		end
+		if cc and cc.Parent then
+			local outT = TweenService:Create(cc, TweenInfo.new(0.5), {
+				Brightness = 0, Contrast = 0, Saturation = 0, TintColor = RGB(255, 255, 255),
+			})
+			outT:Play()
+			outT.Completed:Connect(function() if cc.Parent then cc:Destroy() end end)
+		end
+	end)
+end
+
+--========================================================--
+-- CORE UI (MAIN, OPEN BUTTON, CONFIRM DESTROY, AURA)
+--========================================================--
+
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "WinterHubV13"
+Gui.ResetOnSpawn = false
+Gui.IgnoreGuiInset = true
+Gui.Parent = PlayerGui
+
+local OpenButton = Instance.new("ImageButton")
+OpenButton.Name = "OpenButton"
+OpenButton.Size = UDim2.fromOffset(62, 62)
+OpenButton.Position = UDim2.new(0, 20, 0.35, 0)
+OpenButton.BackgroundColor3 = RGB(15, 15, 22)
+OpenButton.BackgroundTransparency = 0.15
+OpenButton.Image = ""
+OpenButton.ScaleType = Enum.ScaleType.Fit
+OpenButton.Active = true
+OpenButton.Draggable = true
+OpenButton.Parent = Gui
+Instance.new("UICorner", OpenButton).CornerRadius = UDim.new(1, 0)
+
+local OpenStroke = Instance.new("UIStroke")
+OpenStroke.Thickness = 3
+OpenStroke.Color = Settings.ThemeColor
+OpenStroke.Parent = OpenButton
+
+local ringGrad = Instance.new("UIGradient")
+ringGrad.Transparency = NumberSequence.new({
+	NumberSequenceKeypoint.new(0, 0),
+	NumberSequenceKeypoint.new(0.55, 0.85),
+	NumberSequenceKeypoint.new(1, 0),
+})
+ringGrad.Parent = OpenStroke
+
+local logo = Instance.new("ImageLabel")
+logo.Name = "SpinLogo"
+logo.AnchorPoint = Vector2.new(0.5, 0.5)
+logo.Position = UDim2.fromScale(0.5, 0.5)
+logo.Size = UDim2.new(1, -12, 1, -12)
+logo.BackgroundTransparency = 1
+logo.Image = "rbxassetid://82500733773018"
+logo.ScaleType = Enum.ScaleType.Fit
+logo.ZIndex = 2
+logo.Parent = OpenButton
+Instance.new("UICorner", logo).CornerRadius = UDim.new(1, 0)
+
+task.spawn(function()
+	while HubAlive and Gui.Parent do
+		local ring = Instance.new("Frame")
+		ring.AnchorPoint = Vector2.new(0.5, 0.5)
+		ring.Position = UDim2.fromScale(0.5, 0.5)
+		ring.Size = UDim2.fromScale(1, 1)
+		ring.BackgroundTransparency = 1
+		ring.ZIndex = 1
+		ring.Parent = OpenButton
+		Instance.new("UICorner", ring).CornerRadius = UDim.new(1, 0)
+		local st = Instance.new("UIStroke")
+		st.Thickness = 2.5
+		st.Color = OpenStroke.Color
+		st.Parent = ring
+		local info = TweenInfo.new(1.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		TweenService:Create(ring, info, { Size = UDim2.fromScale(1.9, 1.9) }):Play()
+		local t = TweenService:Create(st, info, { Transparency = 1 })
+		t:Play()
+		t.Completed:Connect(function() ring:Destroy() end)
+		task.wait(0.7)
+	end
+end)
+
+-- FPS / PING COUNTER
+local PerfGui = Instance.new("ScreenGui")
+PerfGui.Name = "WinterPerf"
+PerfGui.ResetOnSpawn = false
+PerfGui.IgnoreGuiInset = true
+PerfGui.Enabled = Settings.ShowStats
+PerfGui.Parent = PlayerGui
+
+local PerfFrame = Instance.new("Frame")
+PerfFrame.Size = UDim2.fromOffset(146, 25)
+PerfFrame.Position = UDim2.new(1, -156, 0, 10)
+PerfFrame.BackgroundColor3 = RGB(15, 15, 22)
+PerfFrame.BackgroundTransparency = 0.25
+PerfFrame.BorderSizePixel = 0
+PerfFrame.Active = true
+PerfFrame.Draggable = true
+PerfFrame.Parent = PerfGui
+Instance.new("UICorner", PerfFrame).CornerRadius = UDim.new(0, 6)
+
+local PerfStroke = Instance.new("UIStroke")
+PerfStroke.Thickness = 1.5
+PerfStroke.Color = Settings.ThemeColor
+PerfStroke.Transparency = 0.35
+PerfStroke.Parent = PerfFrame
+
+local PerfLabel = Instance.new("TextLabel")
+PerfLabel.Size = UDim2.new(1, -8, 1, 0)
+PerfLabel.Position = UDim2.fromOffset(4, 0)
+PerfLabel.BackgroundTransparency = 1
+PerfLabel.Text = "FPS: -- | Ping: --"
+PerfLabel.TextColor3 = Settings.ThemeColor
+PerfLabel.Font = Enum.Font.GothamBold
+PerfLabel.TextSize = 12
+PerfLabel.TextXAlignment = Enum.TextXAlignment.Left
+PerfLabel.Parent = PerfFrame
+
+do
+	local frames = 0
+	local last = tick()
+	TrackConn(RunService.RenderStepped:Connect(function()
+		if HubAlive then frames += 1 end
+	end))
+	task.spawn(function()
+		while HubAlive and PerfFrame.Parent do
+			local now = tick()
+			local fps = math.floor(frames / math.max(now - last, 0.001))
+			frames = 0
+			last = now
+			local ping = 0
+			pcall(function()
+				ping = math.floor(StatsService.Network.ServerStatsItem["Data Ping"]:GetValue())
+			end)
+			PerfLabel.Text = string.format("FPS: %d | Ping: %d ms", fps, ping)
+			task.wait(1)
+		end
+	end)
+end
+
+-- NOTIFICATION HOLDER
+local NotifHolder = Instance.new("Frame")
+NotifHolder.Name = "WinterNotifs"
+NotifHolder.Size = UDim2.fromOffset(250, 260)
+NotifHolder.Position = UDim2.new(0, 20, 0, 95)
+NotifHolder.BackgroundTransparency = 1
+NotifHolder.ZIndex = 80
+NotifHolder.Parent = Gui
+
+local NotifList = Instance.new("UIListLayout")
+NotifList.Padding = UDim.new(0, 6)
+NotifList.SortOrder = Enum.SortOrder.LayoutOrder
+NotifList.VerticalAlignment = Enum.VerticalAlignment.Top
+NotifList.Parent = NotifHolder
+
+local function Notify(text, accentColor)
+	if not HubAlive or not Settings.Notifications then return end
+	task.spawn(function()
+		local color = accentColor or Settings.ThemeColor
+		local box = Instance.new("Frame")
+		box.Size = UDim2.new(1, 0, 0, 34)
+		box.BackgroundColor3 = RGB(16, 16, 24)
+		box.BackgroundTransparency = 1
+		box.BorderSizePixel = 0
+		box.ZIndex = 81
+		box.Parent = NotifHolder
+		Instance.new("UICorner", box).CornerRadius = UDim.new(0, 7)
+
+		local stroke = Instance.new("UIStroke")
+		stroke.Thickness = 1.5
+		stroke.Color = color
+		stroke.Transparency = 1
+		stroke.Parent = box
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(1, -14, 1, 0)
+		lbl.Position = UDim2.fromOffset(7, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = text
+		lbl.TextColor3 = color
+		lbl.Font = Enum.Font.GothamSemibold
+		lbl.TextSize = 12
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
+		lbl.TextTransparency = 1
+		lbl.ZIndex = 82
+		lbl.Parent = box
+
+		TweenService:Create(box, TweenInfo.new(0.2), {BackgroundTransparency = 0.12}):Play()
+		TweenService:Create(stroke, TweenInfo.new(0.2), {Transparency = 0.2}):Play()
+		TweenService:Create(lbl, TweenInfo.new(0.2), {TextTransparency = 0}):Play()
+		task.wait(2)
+		if box.Parent then
+			TweenService:Create(box, TweenInfo.new(0.35), {BackgroundTransparency = 1}):Play()
+			TweenService:Create(stroke, TweenInfo.new(0.35), {Transparency = 1}):Play()
+			TweenService:Create(lbl, TweenInfo.new(0.35), {TextTransparency = 1}):Play()
+			task.wait(0.35)
+			if box.Parent then box:Destroy() end
+		end
+	end)
+end
+
+local Main = Instance.new("Frame")
+Main.Name = "MainFrame"
+Main.Size = UDim2.fromOffset(600, 380)
+Main.Position = UDim2.new(0.5, -300, 0.5, -190)
+Main.BackgroundColor3 = RGB(12, 12, 18)
+Main.BackgroundTransparency = Settings.BackgroundTransparency / 100
+Main.Active = true
+Main.Draggable = true
+Main.ClipsDescendants = true
+Main.Parent = Gui
+
+local MainScale = Instance.new("UIScale")
+MainScale.Scale = Settings.UIScale
+MainScale.Parent = Main
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 8)
+
+local MainStroke = Instance.new("UIStroke")
+MainStroke.Thickness = 2
+MainStroke.Color = Settings.ThemeColor
+MainStroke.Parent = Main
+
+-- CONFIRM DESTROY
+local ConfirmDestroyFrame = Instance.new("Frame")
+ConfirmDestroyFrame.Name = "ConfirmDestroyFrame"
+ConfirmDestroyFrame.Size = UDim2.fromOffset(270, 140)
+ConfirmDestroyFrame.Position = UDim2.new(0.5, -135, 0.5, -70)
+ConfirmDestroyFrame.BackgroundColor3 = RGB(14, 14, 22)
+ConfirmDestroyFrame.BackgroundTransparency = 0.04
+ConfirmDestroyFrame.Active = true
+ConfirmDestroyFrame.Draggable = true
+ConfirmDestroyFrame.Visible = false
+ConfirmDestroyFrame.ZIndex = 60
+ConfirmDestroyFrame.Parent = Gui
+Instance.new("UICorner", ConfirmDestroyFrame).CornerRadius = UDim.new(0, 10)
+Instance.new("UIStroke", ConfirmDestroyFrame).Color = RGB(220, 60, 60)
+
+local ConfirmTitle = Instance.new("TextLabel")
+ConfirmTitle.Size = UDim2.new(1, -20, 0, 28)
+ConfirmTitle.Position = UDim2.fromOffset(10, 10)
+ConfirmTitle.BackgroundTransparency = 1
+ConfirmTitle.Text = "ยืนยันการปิดหน้าต่างถาวร?"
+ConfirmTitle.TextColor3 = RGB(255, 90, 90)
+ConfirmTitle.Font = Enum.Font.SourceSansBold
+ConfirmTitle.TextSize = 15
+ConfirmTitle.ZIndex = 61
+ConfirmTitle.Parent = ConfirmDestroyFrame
+
+local ConfirmDesc = Instance.new("TextLabel")
+ConfirmDesc.Size = UDim2.new(1, -20, 0, 36)
+ConfirmDesc.Position = UDim2.fromOffset(10, 38)
+ConfirmDesc.BackgroundTransparency = 1
+ConfirmDesc.Text = "หน้าต่าง WINTER HUB V13 จะถูกลบออกทั้งหมด\nต้องรันสคริปต์ใหม่หากต้องการใช้งานอีกครั้ง"
+ConfirmDesc.TextColor3 = RGB(215, 215, 225)
+ConfirmDesc.Font = Enum.Font.SourceSans
+ConfirmDesc.TextSize = 12
+ConfirmDesc.TextWrapped = true
+ConfirmDesc.ZIndex = 61
+ConfirmDesc.Parent = ConfirmDestroyFrame
+
+local ConfirmYesBtn = Instance.new("TextButton")
+ConfirmYesBtn.Size = UDim2.new(0.45, -6, 0, 34)
+ConfirmYesBtn.Position = UDim2.new(0.05, 0, 1, -46)
+ConfirmYesBtn.BackgroundColor3 = RGB(205, 45, 55)
+ConfirmYesBtn.Text = "ปิดถาวร"
+ConfirmYesBtn.TextColor3 = RGB(255, 255, 255)
+ConfirmYesBtn.Font = Enum.Font.SourceSansBold
+ConfirmYesBtn.TextSize = 13
+ConfirmYesBtn.ZIndex = 61
+ConfirmYesBtn.Parent = ConfirmDestroyFrame
+Instance.new("UICorner", ConfirmYesBtn).CornerRadius = UDim.new(0, 6)
+
+local ConfirmNoBtn = Instance.new("TextButton")
+ConfirmNoBtn.Size = UDim2.new(0.45, -6, 0, 34)
+ConfirmNoBtn.Position = UDim2.new(0.5, 6, 1, -46)
+ConfirmNoBtn.BackgroundColor3 = RGB(35, 35, 45)
+ConfirmNoBtn.Text = "ยกเลิก"
+ConfirmNoBtn.TextColor3 = RGB(255, 255, 255)
+ConfirmNoBtn.Font = Enum.Font.SourceSansBold
+ConfirmNoBtn.TextSize = 13
+ConfirmNoBtn.ZIndex = 61
+ConfirmNoBtn.Parent = ConfirmDestroyFrame
+Instance.new("UICorner", ConfirmNoBtn).CornerRadius = UDim.new(0, 6)
+
+local DestroyButton = Instance.new("TextButton")
+DestroyButton.Name = "DestroyButton"
+DestroyButton.Size = UDim2.fromOffset(26, 26)
+DestroyButton.Position = UDim2.new(1, -34, 0, 6)
+DestroyButton.BackgroundColor3 = RGB(200, 50, 50)
+DestroyButton.BackgroundTransparency = 0.1
+DestroyButton.Text = "×"
+DestroyButton.TextColor3 = RGB(255, 255, 255)
+DestroyButton.Font = Enum.Font.SourceSansBold
+DestroyButton.TextSize = 18
+DestroyButton.ZIndex = 20
+DestroyButton.Parent = Main
+Instance.new("UICorner", DestroyButton).CornerRadius = UDim.new(0, 6)
+
+DestroyButton.MouseButton1Click:Connect(function()
+	PlayClick()
+	ConfirmDestroyFrame.Visible = not ConfirmDestroyFrame.Visible
+end)
+
+local function CleanupHub()
+	HubAlive = false
+	for _, c in ipairs(Connections) do
+		if c.Connected then c:Disconnect() end
+	end
+	table.clear(Connections)
+	pcall(function() RunService:UnbindFromRenderStep("WinterHubSpectate_" .. LocalPlayer.UserId) end)
+	if PerfGui and PerfGui.Parent then PerfGui:Destroy() end
+	if Gui and Gui.Parent then Gui:Destroy() end
+end
+
+ConfirmYesBtn.MouseButton1Click:Connect(function()
+	PlayClick()
+	CleanupHub()
+end)
+
+ConfirmNoBtn.MouseButton1Click:Connect(function()
+	PlayClick()
+	ConfirmDestroyFrame.Visible = false
+end)
+
+local Background = Instance.new("ImageLabel")
+Background.Name = "Background"
+Background.Size = UDim2.fromScale(1, 1)
+Background.BackgroundTransparency = 1
+Background.Image = Settings.BackgroundImage
+Background.ImageTransparency = 0.72
+Background.ScaleType = Enum.ScaleType.Crop
+Background.ZIndex = 0
+Background.Parent = Main
+
+local Aura = Instance.new("Frame")
+Aura.Name = "BackgroundAura"
+Aura.Size = UDim2.fromScale(1, 1)
+Aura.BackgroundColor3 = RGB(170, 0, 255)
+Aura.BackgroundTransparency = 0.78
+Aura.BorderSizePixel = 0
+Aura.ZIndex = 1
+Aura.Parent = Main
+Instance.new("UICorner", Aura).CornerRadius = UDim.new(0, 8)
+
+--========================================================--
+-- SIDEBAR & PAGES SETUP
+--========================================================--
+
+local Sidebar = Instance.new("Frame")
+Sidebar.Name = "Sidebar"
+Sidebar.Size = UDim2.fromOffset(145, 380)
+Sidebar.BackgroundColor3 = RGB(8, 8, 13)
+Sidebar.BackgroundTransparency = 0.08
+Sidebar.BorderSizePixel = 0
+Sidebar.ZIndex = 3
+Sidebar.Parent = Main
+
+local SideTitle = Instance.new("ImageLabel")
+SideTitle.Name = "SideTitle"
+SideTitle.Size = UDim2.new(1, -20, 0, 34)
+SideTitle.Position = UDim2.fromOffset(10, 4)
+SideTitle.BackgroundTransparency = 1
+SideTitle.Image = "rbxassetid://109056732566954"
+SideTitle.ScaleType = Enum.ScaleType.Fit
+SideTitle.ZIndex = 6
+SideTitle.Parent = Sidebar
+
+local SideScroll = Instance.new("ScrollingFrame")
+SideScroll.Size = UDim2.new(1, -10, 1, -45)
+SideScroll.Position = UDim2.fromOffset(5, 42)
+SideScroll.BackgroundTransparency = 1
+SideScroll.ScrollBarThickness = 5
+SideScroll.ZIndex = 5
+SideScroll.Parent = Sidebar
+
+local SideLayout = Instance.new("UIListLayout")
+SideLayout.Padding = UDim.new(0, 5)
+SideLayout.SortOrder = Enum.SortOrder.LayoutOrder
+SideLayout.Parent = SideScroll
+SideLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+	SideScroll.CanvasSize = UDim2.fromOffset(0, SideLayout.AbsoluteContentSize.Y + 10)
+end)
+
+local Container = Instance.new("Frame")
+Container.Name = "Container"
+Container.Size = UDim2.new(1, -155, 1, -10)
+Container.Position = UDim2.fromOffset(150, 5)
+Container.BackgroundTransparency = 1
+Container.ZIndex = 3
+Container.Parent = Main
+
+local Pages = {}
+local PageNames = {
+	"Normal",
+	"TP & Players",
+	"Attack & Troll",
+	"Auto Collect",
+	"Boombox",
+	"VFX",
+	"Script Edit",
+	"Extras",
+	"Tool",
+	"Settings",
+	"About",
+}
+
+for _, Name in ipairs(PageNames) do
+	local Page = Instance.new("ScrollingFrame")
+	Page.Name = Name
+	Page.Size = UDim2.fromScale(1, 1)
+	Page.BackgroundTransparency = 1
+	Page.Visible = false
+	Page.ScrollBarThickness = 5
+	Page.ZIndex = 4
+	Page.Parent = Container
+
+	local Layout = Instance.new("UIListLayout")
+	Layout.Padding = UDim.new(0, 7)
+	Layout.SortOrder = Enum.SortOrder.LayoutOrder
+	Layout.Parent = Page
+	Layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+		Page.CanvasSize = UDim2.fromOffset(0, Layout.AbsoluteContentSize.Y + 15)
+	end)
+
+	Pages[Name] = Page
+end
+
+local function SwitchPage(Name)
+	for PageName, Page in pairs(Pages) do
+		Page.Visible = PageName == Name
+	end
+end
+
+--========================================================--
+-- THEME STORAGE & UI BUILDER HELPERS
+--========================================================--
+
+local ThemeObjects, TextObjects, StrokeObjects, FillObjects, ToggleRefs = {}, {}, {}, {}, {}
+local SliderRefs = {}
+
+local function RegisterTheme(O) table.insert(ThemeObjects, O) end
+local function RegisterText(O) table.insert(TextObjects, O) end
+local function RegisterStroke(O) table.insert(StrokeObjects, O) end
+local function RegisterFill(O) table.insert(FillObjects, O) end
+
+for Index, Name in ipairs(PageNames) do
+	local Button = Instance.new("TextButton")
+	Button.Name = "Page_" .. Name
+	Button.Size = UDim2.new(1, -5, 0, 34)
+	Button.BackgroundColor3 = RGB(22, 22, 30)
+	Button.Text = Name
+	Button.TextColor3 = Settings.TextColor
+	Button.Font = Settings.FontType
+	Button.TextSize = Settings.FontSize
+	Button.LayoutOrder = Index
+	Button.ZIndex = 6
+	Button.Parent = SideScroll
+	Instance.new("UICorner", Button).CornerRadius = UDim.new(0, 6)
+
+	local Stroke = Instance.new("UIStroke")
+	Stroke.Thickness = 1.5
+	Stroke.Color = Settings.ThemeColor
+	Stroke.Transparency = 0.35
+	Stroke.Parent = Button
+
+	RegisterText(Button)
+	RegisterStroke(Stroke)
+
+	Button.MouseButton1Click:Connect(function()
+		PlayClick()
+		SwitchPage(Name)
+	end)
+end
+
+local function AddButton(Page, Text, Callback)
+	local Button = Instance.new("TextButton")
+	Button.Size = UDim2.new(0.97, 0, 0, 37)
+	Button.BackgroundColor3 = RGB(25, 25, 33)
+	Button.BackgroundTransparency = 0.08
+	Button.Text = Text
+	Button.TextColor3 = Settings.TextColor
+	Button.Font = Settings.FontType
+	Button.TextSize = Settings.FontSize
+	Button.ZIndex = 6
+	Button.Parent = Page
+	Instance.new("UICorner", Button).CornerRadius = UDim.new(0, 6)
+
+	local Stroke = Instance.new("UIStroke")
+	Stroke.Thickness = 1.5
+	Stroke.Color = Settings.ThemeColor
+	Stroke.Transparency = 0.25
+	Stroke.Parent = Button
+
+	RegisterText(Button)
+	RegisterStroke(Stroke)
+
+	Button.MouseButton1Click:Connect(function()
+		PlayClick()
+		pcall(Callback)
+	end)
+	return Button
+end
+
+local function AddToggle(Page, Text, Callback, Default)
+	local Frame = Instance.new("Frame")
+	Frame.Size = UDim2.new(0.97, 0, 0, 37)
+	Frame.BackgroundColor3 = RGB(25, 25, 33)
+	Frame.BackgroundTransparency = 0.08
+	Frame.ZIndex = 6
+	Frame.Parent = Page
+	Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 6)
+
+	local FrameStroke = Instance.new("UIStroke")
+	FrameStroke.Thickness = 1.5
+	FrameStroke.Color = Settings.ThemeColor
+	FrameStroke.Transparency = 0.25
+	FrameStroke.Parent = Frame
+	RegisterStroke(FrameStroke)
+
+	local Label = Instance.new("TextLabel")
+	Label.Size = UDim2.new(0.7, 0, 1, 0)
+	Label.Position = UDim2.fromOffset(8, 0)
+	Label.BackgroundTransparency = 1
+	Label.Text = Text
+	Label.TextColor3 = Settings.TextColor
+	Label.Font = Settings.FontType
+	Label.TextSize = Settings.FontSize
+	Label.TextXAlignment = Enum.TextXAlignment.Left
+	Label.ZIndex = 7
+	Label.Parent = Frame
+	RegisterText(Label)
+
+	local Toggle = Instance.new("TextButton")
+	Toggle.Size = UDim2.fromOffset(52, 25)
+	Toggle.Position = UDim2.new(1, -59, 0.5, -12)
+	Toggle.BackgroundColor3 = RGB(45, 45, 55)
+	Toggle.Text = "OFF"
+	Toggle.TextColor3 = RGB(255, 255, 255)
+	Toggle.Font = Enum.Font.SourceSansBold
+	Toggle.TextSize = 11
+	Toggle.ZIndex = 7
+	Toggle.Parent = Frame
+	Instance.new("UICorner", Toggle).CornerRadius = UDim.new(0, 5)
+
+	local ToggleStroke = Instance.new("UIStroke")
+	ToggleStroke.Thickness = 1.5
+	ToggleStroke.Color = Settings.ThemeColor
+	ToggleStroke.Parent = Toggle
+	RegisterStroke(ToggleStroke)
+
+	local Enabled = false
+	table.insert(ToggleRefs, { Toggle, function() return Enabled end })
+
+	local function Apply(runCb)
+		Toggle.Text = Enabled and "ON" or "OFF"
+		Toggle.BackgroundColor3 = Enabled and Settings.ThemeColor or RGB(45, 45, 55)
+		Toggle.TextColor3 = Enabled and RGB(0, 0, 0) or RGB(255, 255, 255)
+		if runCb then pcall(function() Callback(Enabled) end) end
+	end
+
+	Toggle.MouseButton1Click:Connect(function()
+		PlayClick()
+		Enabled = not Enabled
+		Apply(true)
+	end)
+
+	if Default then
+		Enabled = true
+		task.defer(function() Apply(true) end)
+	end
+	return {
+		Button = Toggle,
+		SetState = function(v, silent)
+			Enabled = v
+			Apply(not silent)
+		end,
+	}
+end
+
+local function AddTextBox(Page, Placeholder)
+	local Box = Instance.new("TextBox")
+	Box.Size = UDim2.new(0.97, 0, 0, 37)
+	Box.BackgroundColor3 = RGB(22, 22, 28)
+	Box.BackgroundTransparency = 0.05
+	Box.PlaceholderText = Placeholder
+	Box.Text = ""
+	Box.TextColor3 = Settings.TextColor
+	Box.PlaceholderColor3 = RGB(130, 130, 140)
+	Box.Font = Settings.FontType
+	Box.TextSize = Settings.FontSize
+	Box.ClearTextOnFocus = false
+	Box.ZIndex = 7
+	Box.Parent = Page
+	Instance.new("UICorner", Box).CornerRadius = UDim.new(0, 6)
+
+	local Stroke = Instance.new("UIStroke")
+	Stroke.Thickness = 1.5
+	Stroke.Color = Settings.ThemeColor
+	Stroke.Parent = Box
+
+	RegisterText(Box)
+	RegisterStroke(Stroke)
+	return Box
+end
+
+local function AddLabel(Page, Text)
+	local Label = Instance.new("TextLabel")
+	Label.Size = UDim2.new(0.97, 0, 0, 28)
+	Label.BackgroundTransparency = 1
+	Label.Text = Text
+	Label.TextColor3 = Settings.ThemeColor
+	Label.Font = Settings.FontType
+	Label.TextSize = math.max(Settings.FontSize, 14)
+	Label.TextXAlignment = Enum.TextXAlignment.Left
+	Label.ZIndex = 7
+	Label.Parent = Page
+	RegisterTheme(Label)
+	return Label
+end
+
+local function AddSlider(Page, Text, Min, Max, Default, Callback, OnRelease, Key)
+	local Frame = Instance.new("Frame")
+	Frame.Size = UDim2.new(0.97, 0, 0, 55)
+	Frame.BackgroundColor3 = RGB(25, 25, 33)
+	Frame.BackgroundTransparency = 0.08
+	Frame.ZIndex = 6
+	Frame.Parent = Page
+	Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 6)
+
+	local Stroke = Instance.new("UIStroke")
+	Stroke.Thickness = 1.5
+	Stroke.Color = Settings.ThemeColor
+	Stroke.Parent = Frame
+	RegisterStroke(Stroke)
+
+	local Label = Instance.new("TextLabel")
+	Label.Size = UDim2.new(1, -16, 0, 20)
+	Label.Position = UDim2.fromOffset(8, 2)
+	Label.BackgroundTransparency = 1
+	Label.Text = Text .. ": " .. Default
+	Label.TextColor3 = Settings.TextColor
+	Label.Font = Settings.FontType
+	Label.TextSize = Settings.FontSize
+	Label.TextXAlignment = Enum.TextXAlignment.Left
+	Label.ZIndex = 7
+	Label.Parent = Frame
+	RegisterText(Label)
+
+	local Bar = Instance.new("Frame")
+	Bar.Size = UDim2.new(1, -16, 0, 8)
+	Bar.Position = UDim2.fromOffset(8, 34)
+	Bar.BackgroundColor3 = RGB(45, 45, 55)
+	Bar.ZIndex = 7
+	Bar.Parent = Frame
+	Instance.new("UICorner", Bar).CornerRadius = UDim.new(1, 0)
+
+	local Fill = Instance.new("Frame")
+	Fill.Size = UDim2.new(math.clamp((Default - Min) / math.max(Max - Min, 1), 0, 1), 0, 1, 0)
+	Fill.BackgroundColor3 = Settings.ThemeColor
+	Fill.ZIndex = 8
+	Fill.Parent = Bar
+	Instance.new("UICorner", Fill).CornerRadius = UDim.new(1, 0)
+	RegisterFill(Fill)
+
+	local Dragging = false
+	local function Update(Input)
+		local Percent = math.clamp((Input.Position.X - Bar.AbsolutePosition.X) / math.max(Bar.AbsoluteSize.X, 1), 0, 1)
+		local Value = math.floor(Min + (Max - Min) * Percent)
+		Fill.Size = UDim2.new(Percent, 0, 1, 0)
+		Label.Text = Text .. ": " .. Value
+		pcall(function() Callback(Value) end)
+	end
+
+	Bar.InputBegan:Connect(function(Input)
+		if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
+			Dragging = true
+			Update(Input)
+		end
+	end)
+	TrackConn(UIS.InputChanged:Connect(function(Input)
+		if Dragging and (Input.UserInputType == Enum.UserInputType.MouseMovement or Input.UserInputType == Enum.UserInputType.Touch) then
+			Update(Input)
+		end
+	end))
+	TrackConn(UIS.InputEnded:Connect(function(Input)
+		if Dragging and (Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch) then
+			Dragging = false
+			if OnRelease then pcall(OnRelease) end
+		end
+	end))
+
+	local Handle = {
+		Set = function(v)
+			v = math.clamp(math.floor((tonumber(v) or Default) + 0.5), Min, Max)
+			Fill.Size = UDim2.new((v - Min) / math.max(Max - Min, 1), 0, 1, 0)
+			Label.Text = Text .. ": " .. v
+			pcall(function() Callback(v) end)
+		end,
+	}
+	if Key then SliderRefs[Key] = Handle end
+	return Handle
+end
+
+local function StyleDynamicButton(Button)
+	Button.BackgroundColor3 = RGB(25, 25, 33)
+	Button.TextColor3 = Settings.TextColor
+	Button.Font = Settings.FontType
+	Button.TextSize = Settings.FontSize
+	Button.ZIndex = 7
+	Instance.new("UICorner", Button).CornerRadius = UDim.new(0, 6)
+	local S = Instance.new("UIStroke")
+	S.Thickness = 1.5
+	S.Color = Settings.ThemeColor
+	S.Parent = Button
+	RegisterStroke(S)
+end
+
+--========================================================--
+-- QUICK MENU & SUB-UI (FLASHBACK)
+--========================================================--
+
+local QuickMenu = Instance.new("Frame")
+QuickMenu.Name = "QuickMenu"
+QuickMenu.Size = UDim2.fromOffset(210, 230)
+QuickMenu.Position = UDim2.new(0.5, -105, 0.5, -115)
+QuickMenu.BackgroundColor3 = RGB(12, 12, 18)
+QuickMenu.BackgroundTransparency = 0.05
+QuickMenu.Active = true
+QuickMenu.Draggable = true
+QuickMenu.Visible = false
+QuickMenu.ZIndex = 30
+QuickMenu.Parent = Gui
+Instance.new("UICorner", QuickMenu).CornerRadius = UDim.new(0, 10)
+local QuickStroke = Instance.new("UIStroke") QuickStroke.Thickness = 2; QuickStroke.Color = Settings.ThemeColor; QuickStroke.Parent = QuickMenu; RegisterStroke(QuickStroke)
+
+local QuickTitle = Instance.new("TextLabel")
+QuickTitle.Size = UDim2.new(1, 0, 0, 32)
+QuickTitle.BackgroundTransparency = 1
+QuickTitle.Text = "QUICK MENU"
+QuickTitle.TextColor3 = Settings.ThemeColor
+QuickTitle.Font = Enum.Font.SourceSansBold
+QuickTitle.TextSize = 15
+QuickTitle.ZIndex = 31
+QuickTitle.Parent = QuickMenu
+RegisterTheme(QuickTitle)
+
+local QuickLayout = Instance.new("UIListLayout")
+QuickLayout.Padding = UDim.new(0, 6)
+QuickLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+QuickLayout.Parent = QuickMenu
+local QuickPad = Instance.new("UIPadding") QuickPad.PaddingTop = UDim.new(0, 36); QuickPad.Parent = QuickMenu
+
+local function AddQuickBtn(Text, Callback)
+	local B = Instance.new("TextButton")
+	B.Size = UDim2.new(1, -20, 0, 34)
+	B.BackgroundColor3 = RGB(25, 25, 33)
+	B.Text = Text
+	B.TextColor3 = Settings.TextColor
+	B.Font = Settings.FontType
+	B.TextSize = Settings.FontSize
+	B.ZIndex = 31
+	B.Parent = QuickMenu
+	Instance.new("UICorner", B).CornerRadius = UDim.new(0, 6)
+	local S = Instance.new("UIStroke") S.Thickness = 1.5; S.Color = Settings.ThemeColor; S.Parent = B
+	RegisterText(B) RegisterStroke(S)
+	B.MouseButton1Click:Connect(function() PlayClick() pcall(Callback) end)
+end
+
+AddQuickBtn("Toggle Fly", function() State.Fly = not State.Fly Notify("Fly: " .. (State.Fly and "ON" or "OFF")) end)
+AddQuickBtn("Toggle Noclip", function() State.Noclip = not State.Noclip Notify("Noclip: " .. (State.Noclip and "ON" or "OFF")) end)
+AddQuickBtn("Toggle Invisible", function() State.Invisible = not State.Invisible Notify("Invisible: " .. (State.Invisible and "ON" or "OFF")) end)
+AddQuickBtn("Close Quick Menu", function() QuickMenu.Visible = false end)
+
+local FlashbackPos = nil
+local FlashbackUI = Instance.new("Frame")
+FlashbackUI.Name = "FlashbackUI"
+FlashbackUI.Size = UDim2.fromOffset(190, 145)
+FlashbackUI.Position = UDim2.new(0.5, 115, 0.5, -72)
+FlashbackUI.BackgroundColor3 = RGB(12, 12, 18)
+FlashbackUI.BackgroundTransparency = 0.05
+FlashbackUI.Active = true
+FlashbackUI.Draggable = true
+FlashbackUI.Visible = false
+FlashbackUI.ZIndex = 35
+FlashbackUI.Parent = Gui
+Instance.new("UICorner", FlashbackUI).CornerRadius = UDim.new(0, 10)
+local FBStroke = Instance.new("UIStroke") FBStroke.Thickness = 2; FBStroke.Color = Settings.ThemeColor; FBStroke.Parent = FlashbackUI; RegisterStroke(FBStroke)
+
+do
+	local FBTitle = Instance.new("TextLabel")
+	FBTitle.Size = UDim2.new(1, -30, 0, 30)
+	FBTitle.Position = UDim2.fromOffset(10, 0)
+	FBTitle.BackgroundTransparency = 1
+	FBTitle.Text = "FLASHBACK TP"
+	FBTitle.TextColor3 = Settings.ThemeColor
+	FBTitle.Font = Enum.Font.SourceSansBold
+	FBTitle.TextSize = 13
+	FBTitle.TextXAlignment = Enum.TextXAlignment.Left
+	FBTitle.ZIndex = 36
+	FBTitle.Parent = FlashbackUI
+	RegisterTheme(FBTitle)
+
+	local FBClose = Instance.new("TextButton")
+	FBClose.Size = UDim2.fromOffset(24, 24)
+	FBClose.Position = UDim2.new(1, -28, 0, 3)
+	FBClose.BackgroundTransparency = 1
+	FBClose.Text = "×"
+	FBClose.TextColor3 = Settings.TextColor
+	FBClose.Font = Enum.Font.SourceSansBold
+	FBClose.TextSize = 16
+	FBClose.ZIndex = 36
+	FBClose.Parent = FlashbackUI
+	FBClose.MouseButton1Click:Connect(function() PlayClick() FlashbackUI.Visible = false end)
+
+	local FBStatus = Instance.new("TextLabel")
+	FBStatus.Size = UDim2.new(1, -16, 0, 18)
+	FBStatus.Position = UDim2.fromOffset(8, 30)
+	FBStatus.BackgroundTransparency = 1
+	FBStatus.Text = "Status: Not Saved"
+	FBStatus.TextColor3 = RGB(180, 180, 190)
+	FBStatus.Font = Enum.Font.SourceSans
+	FBStatus.TextSize = 12
+	FBStatus.ZIndex = 36
+	FBStatus.Parent = FlashbackUI
+
+	local FBSaveBtn = Instance.new("TextButton")
+	FBSaveBtn.Size = UDim2.new(1, -20, 0, 34)
+	FBSaveBtn.Position = UDim2.fromOffset(10, 54)
+	FBSaveBtn.Text = "Save"
+	FBSaveBtn.ZIndex = 36
+	FBSaveBtn.Parent = FlashbackUI
+	StyleDynamicButton(FBSaveBtn)
+	RegisterText(FBSaveBtn)
+	FBSaveBtn.MouseButton1Click:Connect(function()
+		PlayClick()
+		local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if root then
+			FlashbackPos = root.CFrame
+			FBStatus.Text = "Status: Position Saved!"
+			Notify("Flashback position saved")
+		end
+	end)
+
+	local FBTPBtn = Instance.new("TextButton")
+	FBTPBtn.Size = UDim2.new(1, -20, 0, 34)
+	FBTPBtn.Position = UDim2.fromOffset(10, 96)
+	FBTPBtn.Text = "TP"
+	FBTPBtn.ZIndex = 36
+	FBTPBtn.Parent = FlashbackUI
+	StyleDynamicButton(FBTPBtn)
+	RegisterText(FBTPBtn)
+	FBTPBtn.MouseButton1Click:Connect(function()
+		PlayClick()
+		local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if root and FlashbackPos then
+			root.CFrame = FlashbackPos
+			Notify("Teleported to Flashback")
+		end
+	end)
+end
+
+--========================================================--
+-- INFINITE ZOOM & AUTO COLLECT ENGINE
+--========================================================--
+
+local DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance
+local DefaultMinZoom = LocalPlayer.CameraMinZoomDistance
+local ZoomConn = nil
+
+local function SetInfiniteZoom(V)
+	State.InfiniteZoom = V
+	if V then
+		LocalPlayer.CameraMaxZoomDistance = 1e9
+		LocalPlayer.CameraMinZoomDistance = 0.5
+		if not ZoomConn then
+			ZoomConn = LocalPlayer:GetPropertyChangedSignal("CameraMaxZoomDistance"):Connect(function()
+				if HubAlive and State.InfiniteZoom and LocalPlayer.CameraMaxZoomDistance < 1e9 then
+					LocalPlayer.CameraMaxZoomDistance = 1e9
+				end
+			end)
+		end
+	else
+		if ZoomConn then ZoomConn:Disconnect() ZoomConn = nil end
+		LocalPlayer.CameraMaxZoomDistance = DefaultMaxZoom
+		LocalPlayer.CameraMinZoomDistance = DefaultMinZoom
+	end
+	Notify("Infinity Zoom: " .. (V and "ON" or "OFF"))
+end
+
+local AutoCollectState = {
+	Enabled = false,
+	Mode = "Fly",
+	FlySpeed = 65,
+	StepDelay = 0.25,
+	Keyword = "",
+}
+local collectTask = nil
+local collectTween = nil
+
+local function IsPlayerPart(part)
+	local model = part:FindFirstAncestorOfClass("Model")
+	while model do
+		if Players:GetPlayerFromCharacter(model) then return true end
+		model = model:FindFirstAncestorOfClass("Model")
+	end
+	return false
+end
+
+local function FindNearestItem()
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then return nil end
+
+	local filter = string.lower(AutoCollectState.Keyword or "")
+	local nearestPart = nil
+	local bestDist = math.huge
+
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if not AutoCollectState.Enabled or not HubAlive then break end
+		local part = nil
+		local nameLower = string.lower(obj.Name)
+		if obj:IsA("Tool") then
+			part = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart")
+		elseif obj:IsA("BasePart") then
+			if obj:FindFirstChildWhichIsA("TouchTransmitter") or obj:FindFirstChildWhichIsA("ProximityPrompt") or (filter ~= "" and string.find(nameLower, filter, 1, true)) then
+				part = obj
+			end
+		end
+		if part and part.Parent and not IsPlayerPart(part) then
+			local okMatch = (filter == "") or string.find(nameLower, filter, 1, true) or string.find(string.lower(part.Parent.Name), filter, 1, true)
+			if okMatch then
+				local d = (part.Position - root.Position).Magnitude
+				if d < bestDist then
+					bestDist = d
+					nearestPart = part
+				end
+			end
+		end
+	end
+	return nearestPart
+end
+
+local function SetAutoCollect(active)
+	AutoCollectState.Enabled = active
+	if not active then
+		if collectTween then collectTween:Cancel() collectTween = nil end
+		if collectTask then task.cancel(collectTask) collectTask = nil end
+		return
+	end
+	if collectTask then task.cancel(collectTask) end
+	collectTask = task.spawn(function()
+		while AutoCollectState.Enabled and HubAlive do
+			local itemPart = FindNearestItem()
+			local char = LocalPlayer.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			if itemPart and root then
+				local goal = itemPart.CFrame + Vector3.new(0, 2, 0)
+				if AutoCollectState.Mode == "TP" then
+					root.CFrame = goal
+				else
+					local dist = (goal.Position - root.Position).Magnitude
+					local dur = math.clamp(dist / math.max(AutoCollectState.FlySpeed, 10), 0.05, 8)
+					collectTween = TweenService:Create(root, TweenInfo.new(dur, Enum.EasingStyle.Linear), { CFrame = goal })
+					collectTween:Play()
+					while collectTween and collectTween.PlaybackState == Enum.PlaybackState.Playing do
+						if not AutoCollectState.Enabled or not itemPart.Parent then
+							collectTween:Cancel()
+							break
+						end
+						RunService.Heartbeat:Wait()
+					end
+				end
+				local prompt = itemPart:FindFirstChildWhichIsA("ProximityPrompt")
+					or (itemPart.Parent and itemPart.Parent:FindFirstChildWhichIsA("ProximityPrompt"))
+				if prompt and type(fireproximityprompt) == "function" then
+					pcall(function() fireproximityprompt(prompt) end)
+				end
+			end
+			task.wait(AutoCollectState.StepDelay)
+		end
+	end)
+end
+
+--========================================================--
+-- 2. NORMAL PAGE
+--========================================================--
+
+local Normal = Pages["Normal"]
+AddLabel(Normal, "MOVEMENT & PLAYER")
+AddButton(Normal, "Open Quick Menu", function() QuickMenu.Visible = not QuickMenu.Visible end)
+AddToggle(Normal, "Fly", function(V) State.Fly = V Notify("Fly: " .. (V and "ON" or "OFF")) end)
+AddToggle(Normal, "Animated Fly", function(V) State.AnimatedFly = V Notify("Animated Fly: " .. (V and "ON" or "OFF")) end)
+AddSlider(Normal, "Fly Speed", 10, 250, Settings.FlySpeed, function(V) Settings.FlySpeed = V end, nil, "FlySpeed")
+AddToggle(Normal, "WalkSpeed ON/OFF", function(V)
+	State.WalkSpeedOn = V
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if hum then hum.WalkSpeed = V and Settings.WalkSpeed or 16 end
+end)
+AddSlider(Normal, "WalkSpeed", 16, 250, Settings.WalkSpeed, function(V)
+	Settings.WalkSpeed = V
+	if State.WalkSpeedOn then
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum then hum.WalkSpeed = V end
+	end
+end, nil, "WalkSpeed")
+
+do
+	local PresetFrame = Instance.new("Frame")
+	PresetFrame.Size = UDim2.new(0.97, 0, 0, 32)
+	PresetFrame.BackgroundTransparency = 1
+	PresetFrame.ZIndex = 6
+	PresetFrame.Parent = Normal
+
+	local Layout = Instance.new("UIListLayout")
+	Layout.FillDirection = Enum.FillDirection.Horizontal
+	Layout.Padding = UDim.new(0, 5)
+	Layout.Parent = PresetFrame
+
+	for _, item in ipairs({ {"Slow", 8}, {"Normal", 16}, {"Fast", 32}, {"Blaze", 100} }) do
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(0.25, -4, 1, 0)
+		b.Text = item[1]
+		b.Parent = PresetFrame
+		StyleDynamicButton(b)
+		RegisterText(b)
+		b.MouseButton1Click:Connect(function()
+			PlayClick()
+			Settings.WalkSpeed = item[2]
+			State.WalkSpeedOn = true
+			local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+			if hum then hum.WalkSpeed = item[2] end
+			Notify("Speed Preset: " .. item[1] .. " (" .. item[2] .. ")")
+		end)
+	end
+end
+
+AddToggle(Normal, "JumpPower ON/OFF", function(V)
+	State.JumpPowerOn = V
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if hum then hum.UseJumpPower = true hum.JumpPower = V and Settings.JumpPower or 50 end
+end)
+AddSlider(Normal, "JumpPower", 50, 300, Settings.JumpPower, function(V)
+	Settings.JumpPower = V
+	if State.JumpPowerOn then
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		if hum then hum.UseJumpPower = true hum.JumpPower = V end
+	end
+end, nil, "JumpPower")
+AddToggle(Normal, "Infinite Jump", function(V) State.InfiniteJump = V end)
+AddToggle(Normal, "Noclip", function(V) State.Noclip = V Notify("Noclip: " .. (V and "ON" or "OFF")) end)
+AddToggle(Normal, "Auto-Jump (Obstacle)", function(V) State.AutoJump = V Notify("Auto-Jump: " .. (V and "ON" or "OFF")) end)
+AddToggle(Normal, "Anti-Fling", function(V) State.AntiFling = V Notify("Anti-Fling: " .. (V and "ON" or "OFF")) end)
+
+AddLabel(Normal, "STATUS & VISION")
+AddToggle(Normal, "Infinite HP", function(V) State.InfiniteHP = V end)
+AddToggle(Normal, "Invisible", function(V)
+	State.Invisible = V
+	local char = LocalPlayer.Character
+	if char then
+		for _, obj in ipairs(char:GetDescendants()) do
+			if (obj:IsA("BasePart") or obj:IsA("Decal")) and obj.Name ~= "HumanoidRootPart" then
+				obj.Transparency = V and 1 or 0
+			end
+		end
+	end
+end)
+AddToggle(Normal, "ESP Players", function(V) State.ESP = V end)
+AddToggle(Normal, "FullBright", function(V)
+	State.FullBright = V
+	if V then
+		Lighting.Brightness = 2 Lighting.ClockTime = 14 Lighting.FogEnd = 100000 Lighting.GlobalShadows = false
+	else
+		Lighting.Brightness = 1 Lighting.FogEnd = 1000 Lighting.GlobalShadows = true
+	end
+end)
+AddToggle(Normal, "No Fog", function(V)
+	Lighting.FogEnd = V and 100000 or 1000
+	Notify("No Fog: " .. (V and "ON" or "OFF"))
+end)
+AddSlider(Normal, "Camera FOV", 40, 120, Settings.FOV, function(V)
+	Settings.FOV = V
+	if workspace.CurrentCamera then workspace.CurrentCamera.FieldOfView = V end
+end, nil, "FOV")
+AddSlider(Normal, "Time of Day", 0, 24, Settings.TimeOfDay, function(V)
+	Settings.TimeOfDay = V
+	Lighting.ClockTime = V
+end, nil, "TimeOfDay")
+local InfZoomToggle = AddToggle(Normal, "Infinity Zoom", SetInfiniteZoom)
+AddToggle(Normal, "Anti-AFK", function(V) State.AntiAFK = V Notify("Anti-AFK: " .. (V and "ON" or "OFF")) end)
+AddSlider(Normal, "Gravity", 0, 300, Settings.Gravity, function(V) Settings.Gravity = V workspace.Gravity = V end, nil, "Gravity")
+AddButton(Normal, "Reset Character", function()
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if hum then hum.Health = 0 end
+end)
+
+--========================================================--
+-- 3. TP & PLAYERS PAGE (+ SAVED POSITIONS + COPY CFRAME)
+--========================================================--
+
+do
+local TPPage = Pages["TP & Players"]
+AddLabel(TPPage, "TELEPORT")
+local TargetBox = AddTextBox(TPPage, "กรอกชื่อหรือ DisplayName ผู้เล่น...")
+TargetBox.FocusLost:Connect(function() SelectedPlayer = TargetBox.Text end)
+
+AddButton(TPPage, "Target TP", function()
+	local target = FindPlayerSmart(SelectedPlayer)
+	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	local tRoot = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+	if root and tRoot then
+		root.CFrame = tRoot.CFrame * CFrame.new(0, 0, -4)
+		Notify("TP -> " .. target.Name)
+	else
+		Notify("ไม่พบผู้เล่นเป้าหมาย", RGB(255, 80, 80))
+	end
+end)
+
+AddButton(TPPage, "TP to Spawn", function()
+	local spawn = workspace:FindFirstChildOfClass("SpawnLocation")
+	local char = LocalPlayer.Character
+	if spawn and char then char:MoveTo(spawn.Position + Vector3.new(0, 4, 0)) end
+end)
+
+AddButton(TPPage, "Copy Current Position", function()
+	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if root and type(setclipboard) == "function" then
+		setclipboard(string.format("%.1f, %.1f, %.1f", root.Position.X, root.Position.Y, root.Position.Z))
+		Notify("คัดลอกพิกัดแล้ว")
+	end
+end)
+
+AddToggle(TPPage, "Click TP", function(V) State.ClickTP = V end)
+
+AddButton(TPPage, "Backpack Item TP", function()
+	local backpack = LocalPlayer:FindFirstChild("Backpack")
+	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if backpack and root then
+		for _, item in ipairs(backpack:GetChildren()) do
+			if item:IsA("Tool") and item:FindFirstChild("Handle") then
+				root.CFrame = item.Handle.CFrame
+				break
+			end
+		end
+	end
+end)
+
+AddButton(TPPage, "Open Flashback UI (Save / TP)", function()
+	FlashbackUI.Visible = not FlashbackUI.Visible
+end)
+
+AddLabel(TPPage, "SAVED POSITIONS")
+local PosNameBox = AddTextBox(TPPage, "ตั้งชื่อจุดตำแหน่ง...")
+local SavedPositions = {}
+
+local PosScroll = Instance.new("ScrollingFrame")
+PosScroll.Size = UDim2.new(0.97, 0, 0, 95)
+PosScroll.BackgroundTransparency = 1
+PosScroll.ScrollBarThickness = 5
+PosScroll.ZIndex = 6
+PosScroll.Parent = TPPage
+
+local PosLayout = Instance.new("UIListLayout")
+PosLayout.Padding = UDim.new(0, 4)
+PosLayout.Parent = PosScroll
+
+local function RefreshPositions()
+	for _, c in ipairs(PosScroll:GetChildren()) do
+		if c:IsA("Frame") then c:Destroy() end
+	end
+	for idx, entry in ipairs(SavedPositions) do
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -5, 0, 30)
+		row.BackgroundColor3 = RGB(25, 25, 33)
+		row.ZIndex = 6
+		row.Parent = PosScroll
+		Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(0.52, -6, 1, 0)
+		lbl.Position = UDim2.fromOffset(6, 0)
+		lbl.BackgroundTransparency = 1
+		lbl.Text = entry.name
+		lbl.TextColor3 = Settings.TextColor
+		lbl.Font = Settings.FontType
+		lbl.TextSize = 12
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.TextTruncate = Enum.TextTruncate.AtEnd
+		lbl.ZIndex = 7
+		lbl.Parent = row
+
+		local tpBtn = Instance.new("TextButton")
+		tpBtn.Size = UDim2.new(0.22, 0, 0.8, 0)
+		tpBtn.Position = UDim2.new(0.54, 0, 0.1, 0)
+		tpBtn.Text = "TP"
+		tpBtn.Parent = row
+		StyleDynamicButton(tpBtn)
+		tpBtn.MouseButton1Click:Connect(function()
+			PlayClick()
+			local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+			if root then root.CFrame = entry.cf Notify("TP: " .. entry.name) end
+		end)
+
+		local delBtn = Instance.new("TextButton")
+		delBtn.Size = UDim2.new(0.2, 0, 0.8, 0)
+		delBtn.Position = UDim2.new(0.78, 0, 0.1, 0)
+		delBtn.BackgroundColor3 = RGB(180, 45, 55)
+		delBtn.Text = "×"
+		delBtn.TextColor3 = RGB(255, 255, 255)
+		delBtn.Font = Enum.Font.SourceSansBold
+		delBtn.TextSize = 14
+		delBtn.ZIndex = 7
+		delBtn.Parent = row
+		Instance.new("UICorner", delBtn).CornerRadius = UDim.new(0, 6)
+		delBtn.MouseButton1Click:Connect(function()
+			PlayClick()
+			table.remove(SavedPositions, idx)
+			RefreshPositions()
+		end)
+	end
+	PosScroll.CanvasSize = UDim2.fromOffset(0, PosLayout.AbsoluteContentSize.Y + 8)
+end
+
+AddButton(TPPage, "Save Current Position", function()
+	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+	local name = PosNameBox.Text ~= "" and PosNameBox.Text or ("Spot #" .. (#SavedPositions + 1))
+	table.insert(SavedPositions, { name = name, cf = root.CFrame })
+	PosNameBox.Text = ""
+	RefreshPositions()
+	Notify("Saved position: " .. name)
+end)
+
+AddLabel(TPPage, "PLAYER LIST")
+local PlayerSearch = AddTextBox(TPPage, "ค้นหาผู้เล่น...")
+local SelectedLabel = AddLabel(TPPage, "Selected: -")
+
+local PlayerScroll = Instance.new("ScrollingFrame")
+PlayerScroll.Size = UDim2.new(0.97, 0, 0, 170)
+PlayerScroll.BackgroundTransparency = 1
+PlayerScroll.ScrollBarThickness = 5
+PlayerScroll.ZIndex = 6
+PlayerScroll.Parent = TPPage
+
+local PlayerLayout = Instance.new("UIListLayout")
+PlayerLayout.Padding = UDim.new(0, 5)
+PlayerLayout.Parent = PlayerScroll
+
+local ProfilePopup = Instance.new("Frame")
+ProfilePopup.Name = "ProfilePopup"
+ProfilePopup.Size = UDim2.fromOffset(210, 215)
+ProfilePopup.Position = UDim2.new(0.5, -105, 0.5, -107)
+ProfilePopup.BackgroundColor3 = RGB(15, 15, 22)
+ProfilePopup.Visible = false
+ProfilePopup.ZIndex = 40
+ProfilePopup.Parent = Gui
+Instance.new("UICorner", ProfilePopup).CornerRadius = UDim.new(0, 8)
+local PopStroke = Instance.new("UIStroke") PopStroke.Thickness = 1.5; PopStroke.Color = Settings.ThemeColor; PopStroke.Parent = ProfilePopup; RegisterStroke(PopStroke)
+
+local PopTitle = Instance.new("TextLabel")
+PopTitle.Size = UDim2.new(1, -28, 0, 28)
+PopTitle.Position = UDim2.fromOffset(8, 0)
+PopTitle.BackgroundTransparency = 1
+PopTitle.Text = "Player"
+PopTitle.TextColor3 = Settings.TextColor
+PopTitle.Font = Enum.Font.SourceSansBold
+PopTitle.TextSize = 14
+PopTitle.TextXAlignment = Enum.TextXAlignment.Left
+PopTitle.ZIndex = 41
+PopTitle.Parent = ProfilePopup
+RegisterText(PopTitle)
+
+local ClosePop = Instance.new("TextButton")
+ClosePop.Size = UDim2.fromOffset(24, 24)
+ClosePop.Position = UDim2.new(1, -26, 0, 2)
+ClosePop.BackgroundTransparency = 1
+ClosePop.Text = "×"
+ClosePop.TextColor3 = Settings.TextColor
+ClosePop.Font = Enum.Font.SourceSansBold
+ClosePop.TextSize = 16
+ClosePop.ZIndex = 41
+ClosePop.Parent = ProfilePopup
+ClosePop.MouseButton1Click:Connect(function() ProfilePopup.Visible = false end)
+
+local PopPlr = nil
+local function CreatePopAction(Text, YPos, Callback)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(1, -20, 0, 32)
+	b.Position = UDim2.fromOffset(10, YPos)
+	b.Text = Text
+	b.ZIndex = 42
+	b.Parent = ProfilePopup
+	StyleDynamicButton(b)
+	RegisterText(b)
+	b.MouseButton1Click:Connect(function() PlayClick() pcall(Callback) ProfilePopup.Visible = false end)
+end
+
+CreatePopAction("TP to Player", 34, function()
+	local tRoot = PopPlr and PopPlr.Character and PopPlr.Character:FindFirstChild("HumanoidRootPart")
+	local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if tRoot and myRoot then myRoot.CFrame = tRoot.CFrame * CFrame.new(0, 0, 3) end
+end)
+
+CreatePopAction("Spectate / Reset Cam", 72, function()
+	local cam = workspace.CurrentCamera
+	local hum = PopPlr and PopPlr.Character and PopPlr.Character:FindFirstChildOfClass("Humanoid")
+	if cam and hum then
+		if cam.CameraSubject == hum then
+			cam.CameraSubject = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		else
+			cam.CameraSubject = hum
+		end
+	end
+end)
+
+local PopInfo = Instance.new("TextLabel")
+PopInfo.Size = UDim2.new(1, -20, 0, 90)
+PopInfo.Position = UDim2.fromOffset(10, 112)
+PopInfo.BackgroundTransparency = 1
+PopInfo.Text = ""
+PopInfo.TextColor3 = Settings.TextColor
+PopInfo.Font = Settings.FontType
+PopInfo.TextSize = 12
+PopInfo.TextWrapped = true
+PopInfo.TextXAlignment = Enum.TextXAlignment.Left
+PopInfo.TextYAlignment = Enum.TextYAlignment.Top
+PopInfo.ZIndex = 42
+PopInfo.Parent = ProfilePopup
+RegisterText(PopInfo)
+
+local function UpdatePopInfo(plr)
+	local char = plr.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	PopInfo.Text = string.format(
+		"@%s | ID %d\nAccount age: %d days\nTeam: %s\nHealth: %s\nEquipped: %s",
+		plr.Name, plr.UserId, plr.AccountAge,
+		plr.Team and plr.Team.Name or "None",
+		hum and string.format("%.0f / %.0f", hum.Health, hum.MaxHealth) or "Unavailable",
+		tool and tool.Name or "None"
+	)
+end
+
+local function RefreshPlayerList()
+	for _, Child in ipairs(PlayerScroll:GetChildren()) do
+		if Child:IsA("TextButton") then Child:Destroy() end
+	end
+	local Query = string.lower(PlayerSearch.Text or "")
+	for _, Plr in ipairs(Players:GetPlayers()) do
+		if Plr ~= LocalPlayer then
+			local Match = Query == ""
+				or string.find(string.lower(Plr.Name), Query, 1, true)
+				or string.find(string.lower(Plr.DisplayName), Query, 1, true)
+			if Match then
+				local Btn = Instance.new("TextButton")
+				Btn.Size = UDim2.new(1, -5, 0, 35)
+				Btn.Text = Plr.DisplayName .. "  @" .. Plr.Name
+				Btn.Parent = PlayerScroll
+				StyleDynamicButton(Btn)
+				RegisterText(Btn)
+				Btn.MouseButton1Click:Connect(function()
+					PlayClick()
+					SelectedPlayer = Plr.Name
+					TargetBox.Text = Plr.Name
+					SelectedLabel.Text = "Selected: " .. Plr.Name
+					PopPlr = Plr
+					PopTitle.Text = Plr.DisplayName
+					UpdatePopInfo(Plr)
+					ProfilePopup.Visible = true
+				end)
+			end
+		end
+	end
+	PlayerScroll.CanvasSize = UDim2.fromOffset(0, PlayerLayout.AbsoluteContentSize.Y + 10)
+end
+
+PlayerSearch:GetPropertyChangedSignal("Text"):Connect(RefreshPlayerList)
+TrackConn(Players.PlayerAdded:Connect(RefreshPlayerList))
+TrackConn(Players.PlayerRemoving:Connect(function(plr)
+	if SelectedPlayer == plr.Name then
+		SelectedPlayer = ""
+		SelectedLabel.Text = "Selected: -"
+	end
+	task.defer(RefreshPlayerList)
+end))
+RefreshPlayerList()
+end -- TP & PLAYERS
+
+--========================================================--
+-- 4 & 5. ATTACK & TROLL PAGE
+--========================================================--
+
+local AttackTroll = Pages["Attack & Troll"]
+AddLabel(AttackTroll, "ATTACK MENU")
+AddToggle(AttackTroll, "Hitbox", function(V)
+	State.Hitbox = V
+	if not V then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr.Character then
+				local pRoot = plr.Character:FindFirstChild("HumanoidRootPart")
+				if pRoot then
+					pRoot.Size = Vector3.new(2, 2, 1)
+					pRoot.Transparency = 1
+				end
+			end
+		end
+	end
+end)
+AddSlider(AttackTroll, "Hitbox Size", 2, 50, Settings.HitboxSize, function(V) Settings.HitboxSize = V end, nil, "HitboxSize")
+AddToggle(AttackTroll, "Show Hitbox", function(V) State.ShowHitbox = V end)
+local LockBox = AddTextBox(AttackTroll, "Target Lock Player Name...")
+LockBox.FocusLost:Connect(function() SelectedPlayer = LockBox.Text end)
+AddToggle(AttackTroll, "Target Lock by Name", function(V) State.TargetLock = V end)
+
+AddLabel(AttackTroll, "TROLL")
+AddToggle(AttackTroll, "Spin Bot / Auto Wall Hop", function(V) State.SpinBot = V end)
+AddSlider(AttackTroll, "Spin Speed", 1, 60, Settings.SpinSpeed, function(V) Settings.SpinSpeed = V end, nil, "SpinSpeed")
+
+AddButton(AttackTroll, "Fling Selected Target", function()
+	local target = FindPlayerSmart(SelectedPlayer)
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local tRoot = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+	if not (char and hum and root and tRoot) then
+		Notify("Select a valid target first", RGB(255, 80, 80))
+		return
+	end
+	Notify("Flinging " .. target.Name .. "...")
+	local savedCF = root.CFrame
+	local bv = Instance.new("BodyVelocity")
+	bv.Velocity = Vector3.new(9e7, 9e7, 9e7)
+	bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+	bv.Parent = root
+	for i = 1, 24 do
+		if not tRoot.Parent or not root.Parent then break end
+		root.CFrame = tRoot.CFrame * CFrame.Angles(0, math.rad(i * 90), 0)
+		root.RotVelocity = Vector3.new(9e8, 9e8, 9e8)
+		task.wait(0.03)
+	end
+	bv:Destroy()
+	root.Velocity = Vector3.zero
+	root.RotVelocity = Vector3.zero
+	root.CFrame = savedCF
+end)
+
+AddButton(AttackTroll, "Pull / Push Player", function()
+	local target = FindPlayerSmart(SelectedPlayer)
+	local myRoot = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	local tRoot = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+	if myRoot and tRoot then
+		tRoot.CFrame = myRoot.CFrame + myRoot.CFrame.LookVector * 5
+	end
+end)
+AddButton(AttackTroll, "Local Wall Hop Test", function()
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+end)
+
+--========================================================--
+-- AUTO COLLECT PAGE
+--========================================================--
+
+local CollectPage = Pages["Auto Collect"]
+AddLabel(CollectPage, "AUTO COLLECT ITEMS (FLY / TP)")
+local CollectToggle = AddToggle(CollectPage, "Auto Collect Items", function(V)
+	SetAutoCollect(V)
+	Notify("Auto Collect (" .. AutoCollectState.Mode .. "): " .. (V and "ON" or "OFF"))
+end)
+local CollectModeBtn
+CollectModeBtn = AddButton(CollectPage, "Mode: Fly  (กดเพื่อสลับ Fly / TP)", function()
+	AutoCollectState.Mode = (AutoCollectState.Mode == "Fly") and "TP" or "Fly"
+	CollectModeBtn.Text = "Mode: " .. AutoCollectState.Mode .. "  (กดเพื่อสลับ Fly / TP)"
+	Notify("Collect Mode: " .. AutoCollectState.Mode)
+end)
+AddSlider(CollectPage, "Collect Fly Speed", 15, 250, AutoCollectState.FlySpeed, function(V) AutoCollectState.FlySpeed = V end, nil, "CollectSpeed")
+AddSlider(CollectPage, "Scan Delay (ms)", 50, 2000, 250, function(V) AutoCollectState.StepDelay = V / 1000 end, nil, "CollectDelay")
+local CollectKeywordBox = AddTextBox(CollectPage, "Keyword filter (blank = all)")
+CollectKeywordBox.FocusLost:Connect(function()
+	AutoCollectState.Keyword = CollectKeywordBox.Text
+	Notify("Item Filter: " .. (CollectKeywordBox.Text ~= "" and CollectKeywordBox.Text or "ALL"))
+end)
+
+--========================================================--
+-- BOOMBOX PAGE (AUTO SAVE + PAUSE/RESUME + VOLUME)
+--========================================================--
+
+do
+local Boombox = Pages["Boombox"]
+AddLabel(Boombox, "BOOMBOX / SAVED SONGS")
+local BoomboxStatus = AddLabel(Boombox, CanUseFileSystem() and "Storage: File System Ready" or "Storage: Session Only")
+local SoundBox = AddTextBox(Boombox, "กรอก Sound ID...")
+local SongNameBox = AddTextBox(Boombox, "ชื่อเพลงที่ต้องการบันทึก...")
+
+local MusicSound = Instance.new("Sound")
+MusicSound.Name = "WinterMusic"
+MusicSound.Volume = 1
+MusicSound.Parent = SoundService
+
+local SongList = Instance.new("ScrollingFrame")
+SongList.Size = UDim2.new(0.97, 0, 0, 170)
+SongList.BackgroundTransparency = 1
+SongList.ScrollBarThickness = 5
+SongList.ZIndex = 6
+SongList.Parent = Boombox
+
+local SongLayout = Instance.new("UIListLayout")
+SongLayout.Padding = UDim.new(0, 5)
+SongLayout.Parent = SongList
+
+local function RefreshSongs()
+	for _, Child in ipairs(SongList:GetChildren()) do
+		if Child:IsA("TextButton") then Child:Destroy() end
+	end
+	for _, Song in ipairs(SavedSongs) do
+		local Button = Instance.new("TextButton")
+		Button.Size = UDim2.new(1, -5, 0, 35)
+		Button.Text = Song.Name .. " [" .. Song.ID .. "]"
+		Button.Parent = SongList
+		StyleDynamicButton(Button)
+		RegisterText(Button)
+		Button.MouseButton1Click:Connect(function()
+			PlayClick()
+			SoundBox.Text = Song.ID
+			MusicSound.SoundId = "rbxassetid://" .. Song.ID
+			MusicSound:Play()
+		end)
+	end
+	SongList.CanvasSize = UDim2.fromOffset(0, SongLayout.AbsoluteContentSize.Y + 10)
+end
+
+AddButton(Boombox, "Save Song", function()
+	local ID = (SoundBox.Text:gsub("%D", ""))
+	if ID == "" then return end
+	local Name = SongNameBox.Text
+	if Name == "" then Name = "Song " .. (#SavedSongs + 1) end
+	table.insert(SavedSongs, { Name = Name, ID = ID })
+	local saved = SaveSongsToDisk(SavedSongs)
+	BoomboxStatus.Text = saved and ("Saved: " .. Name) or "Saved (Session Only)"
+	RefreshSongs()
+end)
+
+AddButton(Boombox, "Play Current", function()
+	local ID = (SoundBox.Text:gsub("%D", ""))
+	if ID ~= "" then
+		MusicSound.SoundId = "rbxassetid://" .. ID
+		MusicSound:Play()
+	end
+end)
+
+AddButton(Boombox, "Pause / Resume", function()
+	if MusicSound.IsPlaying then
+		MusicSound:Pause()
+	else
+		MusicSound:Resume()
+	end
+end)
+
+AddSlider(Boombox, "Music Volume", 0, 100, 100, function(V) MusicSound.Volume = V / 100 end)
+AddButton(Boombox, "Stop", function() MusicSound:Stop() end)
+AddButton(Boombox, "Clear Saved Songs", function()
+	table.clear(SavedSongs)
+	SaveSongsToDisk(SavedSongs)
+	BoomboxStatus.Text = "Cleared all saved songs"
+	RefreshSongs()
+end)
+
+RefreshSongs()
+end -- BOOMBOX
+
+--========================================================--
+-- 6. VFX PAGE (+ MADE IN HEAVEN VFX) + 6.5 SCRIPT EDIT + EXTRAS
+--========================================================--
+
+do
+local VFXPage = Pages["VFX"]
+for _, Child in ipairs(VFXPage:GetChildren()) do
+	if not Child:IsA("UIListLayout") then
+		Child:Destroy()
+	end
+end
+
+AddLabel(VFXPage, "SPECIAL EFFECTS (VFX)")
+local VFXStatus = AddLabel(VFXPage, "Status: Ready")
+
+AddButton(VFXPage, "Made in Heaven (VFX)", function()
+	PlayMadeInHeavenVFX(4)
+	VFXStatus.Text = "Status: Made in Heaven VFX Played!"
+	Notify("Made in Heaven VFX Activated!")
+end)
+
+local function RunVFXShortcut(labelName, url)
+	VFXStatus.Text = "Status: Loading " .. labelName .. "..."
+	local ok, err = pcall(function()
+		loadstring(game:HttpGet(url))()
+	end)
+	if ok then
+		VFXStatus.Text = "Status: " .. labelName .. " Executed!"
+	else
+		VFXStatus.Text = "Status: Error - " .. tostring(err)
+	end
+end
+
+AddButton(VFXPage, "Minecraft", function()
+	RunVFXShortcut("Minecraft", "https://raw.githubusercontent.com/bloxfunky/Death/refs/heads/main/script/Minecraft")
+end)
+AddButton(VFXPage, "Death Effect", function()
+	RunVFXShortcut("Death Effect", "https://raw.githubusercontent.com/bloxfunky/Death/refs/heads/main/script/Death%20effect%20by%20winter%20hub")
+end)
+AddButton(VFXPage, "Cosmic Garou", function()
+	RunVFXShortcut("Cosmic Garou", "https://raw.githubusercontent.com/bloxfunky/Death/refs/heads/main/script/Cosmic%20garou%20by%20winter%20hub")
+end)
+AddButton(VFXPage, "Sukuna", function()
+	RunVFXShortcut("Sukuna", "https://raw.githubusercontent.com/bloxfunky/Death/refs/heads/main/script/Sukuna%20by%20winter%20hub")
+end)
+
+local ScriptEdit = Pages["Script Edit"]
+AddLabel(ScriptEdit, "SCRIPT EDITOR")
+
+local CodeBox = Instance.new("TextBox")
+CodeBox.Size = UDim2.new(0.97, 0, 0, 120)
+CodeBox.BackgroundColor3 = RGB(10, 10, 15)
+CodeBox.BackgroundTransparency = 0.05
+CodeBox.PlaceholderText = "-- วางโค้ด Lua สำหรับทดสอบของคุณที่นี่..."
+CodeBox.Text = ""
+CodeBox.TextColor3 = RGB(0, 255, 150)
+CodeBox.PlaceholderColor3 = RGB(90, 110, 100)
+CodeBox.Font = Enum.Font.Code
+CodeBox.TextSize = 13
+CodeBox.MultiLine = true
+CodeBox.ClearTextOnFocus = false
+CodeBox.TextXAlignment = Enum.TextXAlignment.Left
+CodeBox.TextYAlignment = Enum.TextYAlignment.Top
+CodeBox.ZIndex = 7
+CodeBox.Parent = ScriptEdit
+Instance.new("UICorner", CodeBox).CornerRadius = UDim.new(0, 6)
+local CodeStroke = Instance.new("UIStroke") CodeStroke.Thickness = 1.5; CodeStroke.Color = Settings.ThemeColor; CodeStroke.Parent = CodeBox; RegisterStroke(CodeStroke)
+
+AddButton(ScriptEdit, "Execute Code", function()
+	pcall(function() loadstring(CodeBox.Text)() end)
+end)
+
+local LoopExec = false
+AddToggle(ScriptEdit, "Loop Execute Code (1s)", function(V)
+	LoopExec = V
+	if V then
+		task.spawn(function()
+			while LoopExec and HubAlive and Gui.Parent do
+				pcall(function() loadstring(CodeBox.Text)() end)
+				task.wait(1)
+			end
+		end)
+	end
+end)
+
+AddButton(ScriptEdit, "Clear Text", function() CodeBox.Text = "" end)
+
+AddLabel(ScriptEdit, "QUICK LOAD TOOLS")
+local function LoadToolScript(url, name)
+	pcall(function()
+		loadstring(game:HttpGet(url))()
+		print("[WINTER HUB V13] Loaded: " .. name)
+	end)
+end
+
+AddButton(ScriptEdit, "Load Dex Explorer", function()
+	LoadToolScript("https://raw.githubusercontent.com/infium/Dex/main/init.lua", "Dex Explorer")
+end)
+AddButton(ScriptEdit, "Load SimpleSpy", function()
+	LoadToolScript("https://raw.githubusercontent.com/exxtremestuffs/SimpleSpySource/master/main.lua", "SimpleSpy")
+end)
+AddButton(ScriptEdit, "Load RemoteSpy", function()
+	LoadToolScript("https://raw.githubusercontent.com/AeroScripts/RemoteSpy/main/RemoteSpy.lua", "RemoteSpy")
+end)
+
+-- EXTRAS SLOTS (ISOLATED)
+local ExtrasPage = Pages["Extras"]
+AddLabel(ExtrasPage, "EXTERNAL / CUSTOM SLOTS (ISOLATED)")
+local activeExtra = nil
+local function RunExtraSlot(slotName, fn)
+	if activeExtra and activeExtra ~= slotName then
+		Notify("ปิดโหมดก่อนหน้าก่อน: " .. activeExtra, RGB(255, 190, 60))
+		return
+	end
+	activeExtra = slotName
+	local ok, err = pcall(fn)
+	if not ok then
+		activeExtra = nil
+		Notify(slotName .. " error: " .. tostring(err), RGB(255, 80, 80))
+	end
+end
+AddButton(ExtrasPage, "Wally West FE GUI Slot", function()
+	RunExtraSlot("WallyWest", function()
+		Notify("Slot พร้อม: วางโค้ด Wally West FE GUI ในฟังก์ชันนี้")
+	end)
+end)
+AddButton(ExtrasPage, "Sword Bot AI Slot", function()
+	RunExtraSlot("SwordBot", function()
+		Notify("Slot พร้อม: วางโค้ด Sword Bot AI ในฟังก์ชันนี้")
+	end)
+end)
+AddButton(ExtrasPage, "Tank / _gN Slot", function()
+	RunExtraSlot("Tank", function()
+		Notify("Slot พร้อม: วางโค้ด _gN ในฟังก์ชันนี้")
+	end)
+end)
+AddButton(ExtrasPage, "Release Active Slot Lock", function()
+	activeExtra = nil
+	Notify("Released slot lock")
+end)
+end -- VFX + SCRIPT EDIT + EXTRAS
+
+--========================================================--
+-- 6.8 TOOL PAGE (SERVER INFO + JOBID + PLACEID + SPECTATE)
+--========================================================--
+
+local ToolPage = Pages["Tool"]
+AddLabel(ToolPage, "SERVER INFO")
+
+local ServerInfo = Instance.new("TextLabel")
+ServerInfo.Size = UDim2.new(0.97, 0, 0, 130)
+ServerInfo.BackgroundColor3 = RGB(25, 25, 33)
+ServerInfo.BackgroundTransparency = 0.08
+ServerInfo.Text = "Loading..."
+ServerInfo.TextColor3 = Settings.TextColor
+ServerInfo.Font = Settings.FontType
+ServerInfo.TextSize = Settings.FontSize
+ServerInfo.TextWrapped = true
+ServerInfo.TextXAlignment = Enum.TextXAlignment.Left
+ServerInfo.TextYAlignment = Enum.TextYAlignment.Top
+ServerInfo.ZIndex = 7
+ServerInfo.Parent = ToolPage
+Instance.new("UICorner", ServerInfo).CornerRadius = UDim.new(0, 6)
+Instance.new("UIPadding", ServerInfo).PaddingLeft = UDim.new(0, 8)
+local ServerInfoStroke = Instance.new("UIStroke") ServerInfoStroke.Thickness = 1.5; ServerInfoStroke.Color = Settings.ThemeColor; ServerInfoStroke.Parent = ServerInfo
+RegisterText(ServerInfo) RegisterStroke(ServerInfoStroke)
+
+local function GetPing()
+	local ok, value = pcall(function()
+		return StatsService.Network.ServerStatsItem["Data Ping"]:GetValue()
+	end)
+	if ok and type(value) == "number" then return string.format("%.0f ms", value) end
+	return "Unavailable"
+end
+
+local function UpdateServerInfo()
+	local uptime = math.floor(workspace.DistributedGameTime)
+	local count = #Players:GetPlayers()
+	ServerInfo.Text = string.format(
+		"Players: %d / %d\nAvailable slots: %d\nServer uptime: %02dh %02dm %02ds\nYour ping: %s\nServer type: %s\nJob ID: %s",
+		count, Players.MaxPlayers,
+		math.max(0, Players.MaxPlayers - count),
+		math.floor(uptime / 3600), math.floor(uptime / 60) % 60, uptime % 60,
+		GetPing(),
+		RunService:IsStudio() and "Studio test" or "Live",
+		game.JobId ~= "" and game.JobId or "Studio / unavailable"
+	)
+end
+
+task.spawn(function()
+	while HubAlive and Gui.Parent do
+		if Pages["Tool"].Visible then pcall(UpdateServerInfo) end
+		task.wait(0.5)
+	end
+end)
+
+local ServerStatus = AddLabel(ToolPage, "Status: Ready")
+
+local function Travel(rejoin)
+	if RunService:IsStudio() then
+		ServerStatus.Text = "Status: Teleport requires a published live game."
+		return
+	end
+	ServerStatus.Text = "Status: Requesting teleport..."
+	local ok, err = pcall(function()
+		if rejoin and game.JobId ~= "" then
+			TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+		else
+			TeleportService:Teleport(game.PlaceId, LocalPlayer)
+		end
+	end)
+	if not ok then ServerStatus.Text = "Status: Teleport failed - " .. tostring(err) end
+end
+
+AddButton(ToolPage, "Copy Current JobId", function()
+	if game.JobId ~= "" and type(setclipboard) == "function" then
+		pcall(function() setclipboard(game.JobId) end)
+		ServerStatus.Text = "Status: JobId copied!"
+		Notify("JobId copied to clipboard")
+	else
+		ServerStatus.Text = "Status: Clipboard unavailable"
+	end
+end)
+
+AddButton(ToolPage, "Copy PlaceId", function()
+	if type(setclipboard) == "function" then
+		pcall(function() setclipboard(tostring(game.PlaceId)) end)
+		Notify("PlaceId copied!")
+	end
+end)
+
+local JobIdBox = AddTextBox(ToolPage, "วาง JobId เพื่อย้ายเซิร์ฟ...")
+AddButton(ToolPage, "Join JobId", function()
+	local jid = JobIdBox.Text:gsub("%s", "")
+	if jid == "" then return end
+	if RunService:IsStudio() then
+		ServerStatus.Text = "Status: Teleport requires a published live game."
+		return
+	end
+	ServerStatus.Text = "Status: Joining JobId..."
+	pcall(function()
+		TeleportService:TeleportToPlaceInstance(game.PlaceId, jid, LocalPlayer)
+	end)
+end)
+
+AddButton(ToolPage, "Server Hop", function() Travel(false) end)
+AddButton(ToolPage, "Rejoin", function() Travel(true) end)
+
+-- SPECTATE
+AddLabel(ToolPage, "SPECTATE")
+local WatchLabel = AddLabel(ToolPage, "Watching: -")
+
+local Watching, WatchTarget, FirstPerson = false, nil, false
+local SavedCamType, SavedSubject
+
+local function StopWatch()
+	if not Watching then return end
+	Watching = false
+	WatchTarget = nil
+	WatchLabel.Text = "Watching: -"
+	local cam = workspace.CurrentCamera
+	if cam then
+		cam.CameraType = SavedCamType or Enum.CameraType.Custom
+		local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+		cam.CameraSubject = (SavedSubject and SavedSubject.Parent and SavedSubject) or hum
+	end
+	SavedCamType = nil
+	SavedSubject = nil
+end
+
+local function StartWatch(plr)
+	if not plr or plr == LocalPlayer then return end
+	local cam = workspace.CurrentCamera
+	if not cam then return end
+	if not Watching then
+		SavedCamType = cam.CameraType
+		SavedSubject = cam.CameraSubject
+	end
+	WatchTarget = plr
+	Watching = true
+	WatchLabel.Text = "Watching: " .. plr.DisplayName .. " (@" .. plr.Name .. ")"
+end
+
+local function WatchList()
+	local list = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer then list[#list + 1] = p end
+	end
+	table.sort(list, function(a, b) return a.Name:lower() < b.Name:lower() end)
+	return list
+end
+
+local function CycleWatch(step)
+	local list = WatchList()
+	if #list == 0 then StopWatch() return end
+	local idx = table.find(list, WatchTarget)
+	if idx then idx = (idx - 1 + step) % #list + 1 else idx = step > 0 and 1 or #list end
+	StartWatch(list[idx])
+end
+
+AddButton(ToolPage, "Watch Selected Player", function()
+	local target = FindPlayerSmart(SelectedPlayer)
+	if target then StartWatch(target) else WatchLabel.Text = "Watching: เลือกผู้เล่นก่อน (TP & Players)" end
+end)
+AddButton(ToolPage, "< Previous Player", function() CycleWatch(-1) end)
+AddButton(ToolPage, "Next Player >", function() CycleWatch(1) end)
+AddToggle(ToolPage, "First Person View", function(V)
+	FirstPerson = V
+	if not V and Watching then
+		local cam = workspace.CurrentCamera
+		if cam then cam.CameraType = Enum.CameraType.Custom end
+	end
+end)
+AddButton(ToolPage, "Stop Spectating", function() StopWatch() end)
+
+local SpectateRenderName = "WinterHubSpectate_" .. LocalPlayer.UserId
+RunService:BindToRenderStep(SpectateRenderName, Enum.RenderPriority.Camera.Value + 1, function()
+	if not Watching or not HubAlive then return end
+	if not WatchTarget or WatchTarget.Parent ~= Players then StopWatch() return end
+	local char = WatchTarget.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local head = char and char:FindFirstChild("Head")
+	local cam = workspace.CurrentCamera
+	if not cam or not hum or not head or hum.Health <= 0 then return end
+	if FirstPerson then
+		cam.CameraType = Enum.CameraType.Scriptable
+		cam.CFrame = head.CFrame * CFrame.new(0, 0.15, -0.65)
+		cam.Focus = cam.CFrame * CFrame.new(0, 0, -10)
+	else
+		cam.CameraSubject = hum
+		cam.CameraType = Enum.CameraType.Custom
+	end
+end)
+
+TrackConn(Gui.Destroying:Connect(function()
+	HubAlive = false
+	pcall(function() SetAutoCollect(false) end)
+	pcall(function() SetInfiniteZoom(false) end)
+	pcall(function() RunService:UnbindFromRenderStep(SpectateRenderName) end)
+	StopWatch()
+end))
+
+--========================================================--
+-- 7. SETTINGS PAGE (AUTO SAVE + PANIC KEY + CONFIG MANAGER)
+--========================================================--
+
+local SettingsPage = Pages["Settings"]
+AddLabel(SettingsPage, "UI SETTINGS")
+
+AddSlider(SettingsPage, "UI Scale", 50, 150, math.floor(Settings.UIScale * 100), function(V)
+	Settings.UIScale = V / 100
+	MainScale.Scale = Settings.UIScale
+end, SaveSettingsToDisk)
+
+AddSlider(SettingsPage, "Background Transparency", 0, 95, Settings.BackgroundTransparency, function(V)
+	Settings.BackgroundTransparency = V
+	Main.BackgroundTransparency = V / 100
+end, SaveSettingsToDisk)
+
+AddSlider(SettingsPage, "Font Size", 10, 24, Settings.FontSize, function(V)
+	Settings.FontSize = V
+	for _, O in ipairs(TextObjects) do
+		if O and O.Parent then O.TextSize = V end
+	end
+end, SaveSettingsToDisk)
+
+AddToggle(SettingsPage, "Show FPS & Ping", function(V)
+	Settings.ShowStats = V
+	PerfGui.Enabled = V
+	SaveSettingsToDisk()
+end, Settings.ShowStats)
+
+AddToggle(SettingsPage, "Notifications", function(V)
+	Settings.Notifications = V
+	SaveSettingsToDisk()
+end, Settings.Notifications)
+
+local FontList = {
+	{ "Source Sans", Enum.Font.SourceSansBold },
+	{ "Gotham", Enum.Font.GothamBold },
+	{ "Roboto", Enum.Font.Roboto },
+	{ "Code", Enum.Font.Code },
+	{ "Oswald", Enum.Font.Oswald },
+	{ "Ubuntu", Enum.Font.Ubuntu },
+	{ "Sci-Fi", Enum.Font.SciFi },
+	{ "Arcade", Enum.Font.Arcade },
+}
+local FontIdx = 1
+for i, item in ipairs(FontList) do
+	if item[2] == Settings.FontType then FontIdx = i break end
+end
+
+local FontButton
+FontButton = AddButton(SettingsPage, "Font: " .. FontList[FontIdx][1], function()
+	FontIdx = (FontIdx % #FontList) + 1
+	Settings.FontType = FontList[FontIdx][2]
+	FontButton.Text = "Font: " .. FontList[FontIdx][1]
+	for _, O in ipairs(TextObjects) do
+		if O and O.Parent then O.Font = Settings.FontType end
+	end
+	SaveSettingsToDisk()
+end)
+
+AddLabel(SettingsPage, "PANIC & RESET")
+local listeningPanic = false
+local PanicBtn
+PanicBtn = AddButton(SettingsPage, "Panic Key: " .. PanicKey.Name, function()
+	listeningPanic = true
+	PanicBtn.Text = "Panic Key: Press a key..."
+	Notify("Press any keyboard key for Panic Key")
+end)
+
+AddButton(SettingsPage, "Reset Gameplay & Camera", function()
+	State.Fly = false
+	State.AnimatedFly = false
+	State.WalkSpeedOn = false
+	State.JumpPowerOn = false
+	State.InfiniteJump = false
+	State.Noclip = false
+	State.AutoJump = false
+	State.AntiFling = false
+	State.InfiniteHP = false
+	State.ESP = false
+	State.FullBright = false
+	State.Invisible = false
+	State.ClickTP = false
+	State.Hitbox = false
+	State.ShowHitbox = false
+	State.TargetLock = false
+	State.SpinBot = false
+	StopWatch()
+	SetAutoCollect(false)
+	CollectToggle.SetState(false, true)
+	SetInfiniteZoom(false)
+	InfZoomToggle.SetState(false, true)
+
+	workspace.Gravity = 196
+	Lighting.Brightness = 1
+	Lighting.FogEnd = 1000
+	Lighting.GlobalShadows = true
+	if workspace.CurrentCamera then
+		workspace.CurrentCamera.FieldOfView = 70
+	end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if hum then
+		hum.WalkSpeed = 16
+		hum.JumpPower = 50
+		hum.PlatformStand = false
+	end
+	Notify("All gameplay & camera states reset", RGB(255, 110, 110))
+end)
+
+TrackConn(UIS.InputBegan:Connect(function(input, gp)
+	if gp or not HubAlive then return end
+	if listeningPanic and input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+		PanicKey = input.KeyCode
+		Settings.PanicKeyName = input.KeyCode.Name
+		PanicBtn.Text = "Panic Key: " .. PanicKey.Name
+		listeningPanic = false
+		SaveSettingsToDisk()
+		Notify("Panic Key set to: " .. PanicKey.Name)
+		return
+	end
+	if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == PanicKey then
+		State.Fly = false
+		State.AnimatedFly = false
+		State.Noclip = false
+		State.TargetLock = false
+		State.SpinBot = false
+		State.Hitbox = false
+		State.Invisible = false
+		StopWatch()
+		SetAutoCollect(false)
+		CollectToggle.SetState(false, true)
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum then hum.PlatformStand = false hum.WalkSpeed = 16 end
+		Notify("PANIC RESET TRIGGERED (" .. PanicKey.Name .. ")", RGB(255, 80, 80))
+	end
+end))
+
+AddLabel(SettingsPage, "THEME COLOR")
+local Themes = {
+	{ Name = "Cyan", Color = RGB(0, 200, 255) },
+	{ Name = "Gold", Color = RGB(255, 200, 40) },
+	{ Name = "Neon", Color = RGB(57, 255, 20) },
+	{ Name = "Purple", Color = RGB(170, 0, 255) },
+	{ Name = "Crimson", Color = RGB(255, 30, 70) },
+	{ Name = "Mint", Color = RGB(0, 255, 170) },
+	{ Name = "HotPink", Color = RGB(255, 60, 170) },
+	{ Name = "RGB", Mode = "rgb" },
+	{ Name = "Cyber", Mode = "cyber" },
+}
+
+local function SetTheme(Color)
+	Settings.ThemeColor = Color
+	MainStroke.Color = Color
+	OpenStroke.Color = Color
+	PerfStroke.Color = Color
+	PerfLabel.TextColor3 = Color
+	for _, O in ipairs(ThemeObjects) do if O and O.Parent then O.TextColor3 = Color end end
+	for _, O in ipairs(StrokeObjects) do if O and O.Parent then O.Color = Color end end
+	for _, O in ipairs(FillObjects) do if O and O.Parent then O.BackgroundColor3 = Color end end
+	for _, Ref in ipairs(ToggleRefs) do
+		if Ref[1] and Ref[1].Parent and Ref[2]() then Ref[1].BackgroundColor3 = Color end
+	end
+end
+
+local ThemeMode = nil
+TrackConn(RunService.Heartbeat:Connect(function()
+	if not HubAlive or not ThemeMode then return end
+	if ThemeMode == "rgb" then
+		SetTheme(Color3.fromHSV((tick() % 5) / 5, 0.85, 1))
+	else
+		local a = (math.sin(tick() * 2) + 1) / 2
+		SetTheme(RGB(0, 230, 255):Lerp(RGB(255, 40, 180), a))
+	end
+end))
+
+local ThemeIdx = 0
+local ThemeButton
+ThemeButton = AddButton(SettingsPage, "Theme: Saved/Default", function()
+	ThemeIdx = (ThemeIdx % #Themes) + 1
+	local T = Themes[ThemeIdx]
+	ThemeMode = T.Mode
+	if T.Color then
+		SetTheme(T.Color)
+		SaveSettingsToDisk()
+	end
+	ThemeButton.Text = "Theme: " .. T.Name
+end)
+
+local AuraStyles = {
+	{ "Enchanted", RGB(170, 0, 255) },
+	{ "Frost", RGB(150, 220, 255) },
+	{ "Golden", RGB(255, 200, 40) },
+	{ "Inferno", RGB(255, 130, 30) },
+	{ "Toxic", RGB(150, 255, 60) },
+	{ "Cyber", nil },
+}
+local AuraColor = AuraStyles[1][2]
+local AuraCyber = false
+local Glints = {}
+
+for i = 1, 3 do
+	local G = Instance.new("Frame")
+	G.Size = UDim2.new(0, i == 2 and 14 or 28, 1.6, 0)
+	G.Rotation = 25
+	G.BorderSizePixel = 0
+	G.BackgroundTransparency = 0.85
+	G.BackgroundColor3 = AuraColor
+	G.ZIndex = 2
+	G.Parent = Main
+	table.insert(Glints, G)
+
+	task.spawn(function()
+		task.wait((i - 1) * 1.1)
+		while HubAlive and Gui.Parent do
+			G.Position = UDim2.new(-0.2, 0, -0.3, 0)
+			local tw = TweenService:Create(G, TweenInfo.new(3.2, Enum.EasingStyle.Linear), {
+				Position = UDim2.new(1.2, 0, -0.3, 0),
+			})
+			tw:Play()
+			tw.Completed:Wait()
+		end
+	end)
+end
+
+TrackConn(RunService.Heartbeat:Connect(function()
+	if not HubAlive then return end
+	local pulse = (math.sin(tick() * 2.6) + 1) / 2
+	Aura.BackgroundTransparency = 0.72 + pulse * 0.12
+	local C = AuraColor
+	if AuraCyber then
+		local a = (math.sin(tick() * 2) + 1) / 2
+		C = RGB(0, 230, 255):Lerp(RGB(255, 40, 180), a)
+	end
+	Aura.BackgroundColor3 = C
+	for _, G in ipairs(Glints) do G.BackgroundColor3 = C end
+end))
+
+AddLabel(SettingsPage, "AURA")
+AddToggle(SettingsPage, "Aura", function(V)
+	Aura.Visible = V
+	for _, G in ipairs(Glints) do G.Visible = V end
+end, true)
+
+local AuraIdx = 0
+local AuraButton
+AuraButton = AddButton(SettingsPage, "Aura Style: Enchanted", function()
+	AuraIdx = (AuraIdx % #AuraStyles) + 1
+	local S = AuraStyles[AuraIdx]
+	AuraCyber = S[2] == nil
+	if S[2] then AuraColor = S[2] end
+	AuraButton.Text = "Aura Style: " .. S[1]
+end)
+
+AddLabel(SettingsPage, "TEXT COLOR & STROKE")
+local TextStyles = {
+	{ "White", RGB(255, 255, 255) },
+	{ "Cyan", RGB(0, 220, 255) },
+	{ "Mint", RGB(120, 255, 190) },
+	{ "Gold", RGB(255, 210, 90) },
+	{ "Frost", { RGB(255, 255, 255), RGB(0, 220, 255), RGB(255, 255, 255) } },
+	{ "Enchanted", { RGB(170, 0, 255), RGB(255, 100, 220), RGB(170, 0, 255) } },
+	{ "Cyber", { RGB(0, 230, 255), RGB(255, 40, 180), RGB(0, 230, 255) } },
+	{ "Rainbow", { RGB(255, 0, 0), RGB(255, 230, 0), RGB(0, 255, 100), RGB(0, 200, 255), RGB(170, 0, 255), RGB(255, 0, 0) } },
+}
+local TextGradients = {}
+local TextIdx = 1
+
+local function ApplyTextColor()
+	for _, g in pairs(TextGradients) do g:Destroy() end
+	table.clear(TextGradients)
+	local Style = TextStyles[TextIdx]
+	if typeof(Style[2]) == "Color3" then
+		Settings.TextColor = Style[2]
+		for _, O in ipairs(TextObjects) do if O and O.Parent then O.TextColor3 = Style[2] end end
+		return
+	end
+	local pts, n = {}, #Style[2]
+	for i, c in ipairs(Style[2]) do
+		table.insert(pts, ColorSequenceKeypoint.new((i - 1) / (n - 1), c))
+	end
+	local Seq = ColorSequence.new(pts)
+	for _, O in ipairs(TextObjects) do
+		if O and O.Parent then
+			O.TextColor3 = RGB(255, 255, 255)
+			local G = Instance.new("UIGradient")
+			G.Color = Seq
+			G.Parent = O
+			TextGradients[O] = G
+		end
+	end
+end
+
+TrackConn(RunService.Heartbeat:Connect(function()
+	if not HubAlive or next(TextGradients) == nil then return end
+	local Off = Vector2.new(math.sin(tick() * 1.5) * 0.5, 0)
+	for O, G in pairs(TextGradients) do
+		if O.Parent then G.Offset = Off else G:Destroy() TextGradients[O] = nil end
+	end
+end))
+
+local TextButton
+TextButton = AddButton(SettingsPage, "Text Color Style: White", function()
+	TextIdx = (TextIdx % #TextStyles) + 1
+	TextButton.Text = "Text Color Style: " .. TextStyles[TextIdx][1]
+	ApplyTextColor()
+end)
+
+AddButton(SettingsPage, "Apply Black Stroke to Texts", function()
+	for _, obj in ipairs(TextObjects) do
+		if obj and obj.Parent and not obj:FindFirstChildOfClass("UIStroke") then
+			local stroke = Instance.new("UIStroke")
+			stroke.Thickness = 1
+			stroke.Color = RGB(0, 0, 0)
+			stroke.Parent = obj
+		end
+	end
+end)
+
+AddLabel(SettingsPage, "UI BACKGROUND & SOUND")
+local BgBox = AddTextBox(SettingsPage, "ใส่ Image Asset ID...")
+AddButton(SettingsPage, "Apply Background Image", function()
+	local ID = (BgBox.Text:gsub("%D", ""))
+	if ID ~= "" then
+		Background.Image = "rbxassetid://" .. ID
+		Settings.BackgroundImage = Background.Image
+		SaveSettingsToDisk()
+	end
+end)
+AddButton(SettingsPage, "Default Background", function()
+	Background.Image = "rbxassetid://17070916474"
+	Settings.BackgroundImage = Background.Image
+	SaveSettingsToDisk()
+end)
+
+local ClickBox = AddTextBox(SettingsPage, "ใส่ Sound ID เสียงตอนกดปุ่ม...")
+AddButton(SettingsPage, "Apply Click Sound", function()
+	local ID = (ClickBox.Text:gsub("%D", ""))
+	if ID ~= "" then
+		ClickPacks[#ClickPacks][2] = { "rbxassetid://" .. ID }
+		Settings.SoundPack = #ClickPacks
+		SaveSettingsToDisk()
+		PlayClick()
+	end
+end)
+AddSlider(SettingsPage, "Click Volume", 0, 100, 50, function(V) ClickSound.Volume = V / 100 end)
+AddToggle(SettingsPage, "Click Sound", function(V)
+	Settings.SoundEnabled = V
+	SaveSettingsToDisk()
+end, Settings.SoundEnabled)
+
+-- CONFIG MANAGER
+AddLabel(SettingsPage, "CONFIG MANAGER")
+local ConfigName = "default"
+local ConfigStatus = AddLabel(SettingsPage, "Config: Ready")
+local ConfigBox = AddTextBox(SettingsPage, "Config Name (default)")
+
+local function CleanConfigName(txt)
+	local n = tostring(txt or ""):gsub("[^%w_%-]", "")
+	return n ~= "" and n or "default"
+end
+
+local ConfigSliderKeys = {
+	"FlySpeed", "WalkSpeed", "JumpPower", "Gravity", "HitboxSize",
+	"FOV", "SpinSpeed", "TimeOfDay", "CollectSpeed", "CollectDelay",
+}
+
+local function SaveConfig(name)
+	if not CanUseFileSystem() then
+		ConfigStatus.Text = "Config: File API not supported"
+		return
+	end
+	EnsureFolder()
+	local ok = pcall(function()
+		writefile(SAVE_DIR .. "/cfg_" .. name .. ".json", HttpService:JSONEncode({
+			Values = {
+				FlySpeed = Settings.FlySpeed,
+				WalkSpeed = Settings.WalkSpeed,
+				JumpPower = Settings.JumpPower,
+				Gravity = Settings.Gravity,
+				HitboxSize = Settings.HitboxSize,
+				FOV = Settings.FOV,
+				SpinSpeed = Settings.SpinSpeed,
+				TimeOfDay = Settings.TimeOfDay,
+				CollectSpeed = AutoCollectState.FlySpeed,
+				CollectDelay = math.floor(AutoCollectState.StepDelay * 1000 + 0.5),
+			},
+			CollectMode = AutoCollectState.Mode,
+			CollectKeyword = AutoCollectState.Keyword,
+		}))
+	end)
+	ConfigStatus.Text = ok and ("Config: Saved '" .. name .. "'") or "Config: Save failed"
+end
+
+local function LoadConfig(name)
+	if not CanUseFileSystem() then
+		ConfigStatus.Text = "Config: File API not supported"
+		return
+	end
+	local path = SAVE_DIR .. "/cfg_" .. name .. ".json"
+	local exists = false
+	pcall(function() exists = isfile(path) end)
+	if not exists then
+		ConfigStatus.Text = "Config: Not found '" .. name .. "'"
+		return
+	end
+	local ok, data = pcall(function() return HttpService:JSONDecode(readfile(path)) end)
+	if not ok or type(data) ~= "table" then return end
+	if type(data.Values) == "table" then
+		for _, key in ipairs(ConfigSliderKeys) do
+			local v = data.Values[key]
+			local handle = SliderRefs[key]
+			if handle and type(v) == "number" then handle.Set(v) end
+		end
+	end
+	if data.CollectMode == "Fly" or data.CollectMode == "TP" then
+		AutoCollectState.Mode = data.CollectMode
+		CollectModeBtn.Text = "Mode: " .. AutoCollectState.Mode .. "  (กดเพื่อสลับ Fly / TP)"
+	end
+	if type(data.CollectKeyword) == "string" then
+		AutoCollectState.Keyword = data.CollectKeyword
+		CollectKeywordBox.Text = data.CollectKeyword
+	end
+	ConfigStatus.Text = "Config: Loaded '" .. name .. "'"
+end
+
+ConfigBox.FocusLost:Connect(function() ConfigName = CleanConfigName(ConfigBox.Text) end)
+AddButton(SettingsPage, "Save Config", function() SaveConfig(ConfigName) end)
+AddButton(SettingsPage, "Load Config", function() LoadConfig(ConfigName) end)
+
+--========================================================--
+-- 7.5 SETTINGS: LANGUAGE / UI STYLE / BUTTON OUTLINE / SOUND PACK
+--========================================================--
+
+do
+	local Langs = { "English", "ไทย", "日本語", "한국어", "中文", "Español", "Português", "Русский", "Indonesia", "Tiếng Việt" }
+	if not Langs[Settings.Language] then Settings.Language = 1 end
+	if not ClickPacks[Settings.SoundPack] then Settings.SoundPack = 1 end
+
+	local T = {
+		{ "Normal", "ปกติ", "ノーマル", "일반", "常规", "Normal", "Normal", "Обычное", "Normal", "Thông thường" },
+		{ "TP & Players", "วาร์ป & ผู้เล่น", "TP＆プレイヤー", "TP & 플레이어", "传送与玩家", "TP y Jugadores", "TP e Jogadores", "ТП и игроки", "TP & Pemain", "TP & Người chơi" },
+		{ "Attack & Troll", "โจมตี & กวน", "攻撃＆いたずら", "공격 & 장난", "攻击与整蛊", "Ataque y Troll", "Ataque e Troll", "Атака и троллинг", "Serang & Troll", "Tấn công & Troll" },
+		{ "Auto Collect", "เก็บของอัตโนมัติ", "自動収集", "자동 수집", "自动收集", "Auto Recoger", "Auto Coletar", "Автосбор", "Auto Ambil", "Tự thu thập" },
+		{ "Boombox", "ลำโพงเพลง", "ブームボックス", "붐박스", "音乐盒", "Boombox", "Boombox", "Бумбокс", "Boombox", "Boombox" },
+		{ "VFX", "เอฟเฟ็กต์", "エフェクト", "이펙트", "特效", "Efectos", "Efeitos", "Эффекты", "Efek", "Hiệu ứng" },
+		{ "Script Edit", "แก้สคริปต์", "スクリプト編集", "스크립트 편집", "脚本编辑", "Editar script", "Editar script", "Редактор скриптов", "Edit Skrip", "Sửa script" },
+		{ "Extras", "ส่วนเสริม", "その他", "추가", "扩展", "Extras", "Extras", "Доп.", "Ekstra", "Mở rộng" },
+		{ "Tool", "เครื่องมือ", "ツール", "도구", "工具", "Herramientas", "Ferramentas", "Инструменты", "Alat", "Công cụ" },
+		{ "Settings", "ตั้งค่า", "設定", "설정", "设置", "Ajustes", "Configurações", "Настройки", "Pengaturan", "Cài đặt" },
+		{ "About", "เกี่ยวกับ", "概要", "정보", "关于", "Acerca de", "Sobre", "О проекте", "Tentang", "Giới thiệu" },
+		{ "Fly", "บิน", "飛行", "비행", "飞行", "Volar", "Voar", "Полёт", "Terbang", "Bay" },
+		{ "Animated Fly", "บินแอนิเมชัน", "アニメ飛行", "애니메이션 비행", "动画飞行", "Vuelo animado", "Voo animado", "Анимир. полёт", "Terbang Animasi", "Bay hoạt ảnh" },
+		{ "Fly Speed", "ความเร็วบิน", "飛行速度", "비행 속도", "飞行速度", "Vel. de vuelo", "Vel. de voo", "Скорость полёта", "Kecepatan Terbang", "Tốc độ bay" },
+		{ "WalkSpeed", "ความเร็วเดิน", "歩行速度", "걷기 속도", "行走速度", "Vel. al caminar", "Vel. de caminhada", "Скорость ходьбы", "Kecepatan Jalan", "Tốc độ chạy" },
+		{ "JumpPower", "พลังกระโดด", "ジャンプ力", "점프력", "跳跃力", "Fuerza de salto", "Força do pulo", "Сила прыжка", "Kekuatan Lompat", "Lực nhảy" },
+		{ "Infinite Jump", "กระโดดไม่จำกัด", "無限ジャンプ", "무한 점프", "无限跳跃", "Salto infinito", "Pulo infinito", "Беск. прыжок", "Lompat Tak Terbatas", "Nhảy vô hạn" },
+		{ "Noclip", "ทะลุกำแพง", "ノークリップ", "노클립", "穿墙", "Noclip", "Noclip", "Ноклип", "Noclip", "Xuyên tường" },
+		{ "Infinite HP", "เลือดไม่จำกัด", "無限HP", "무한 HP", "无限生命", "Vida infinita", "Vida infinita", "Беск. здоровье", "HP Tak Terbatas", "Máu vô hạn" },
+		{ "Invisible", "ล่องหน", "透明化", "투명화", "隐身", "Invisible", "Invisível", "Невидимость", "Tak Terlihat", "Tàng hình" },
+		{ "ESP Players", "มองเห็นผู้เล่น", "プレイヤーESP", "플레이어 ESP", "玩家透视", "ESP de jugadores", "ESP de jogadores", "ESP игроков", "ESP Pemain", "ESP người chơi" },
+		{ "FullBright", "สว่างเต็มที่", "フルブライト", "풀브라이트", "全亮", "Brillo total", "Brilho total", "Полная яркость", "Terang Penuh", "Sáng tối đa" },
+		{ "Gravity", "แรงโน้มถ่วง", "重力", "중력", "重力", "Gravedad", "Gravidade", "Гравитация", "Gravitasi", "Trọng lực" },
+		{ "Reset Character", "รีเซ็ตตัวละคร", "キャラをリセット", "캐릭터 리셋", "重置角色", "Reiniciar personaje", "Reiniciar personagem", "Сбросить персонажа", "Reset Karakter", "Đặt lại nhân vật" },
+		{ "Click TP", "คลิกวาร์ป", "クリックTP", "클릭 TP", "点击传送", "TP con clic", "TP com clique", "ТП по клику", "TP Klik", "TP bằng click" },
+		{ "Camera FOV", "มุมกล้อง FOV", "カメラFOV", "카메라 FOV", "相机视野", "FOV de cámara", "FOV da câmera", "Угол обзора", "FOV Kamera", "FOV camera" },
+		{ "Anti-AFK", "กันหลุด AFK", "AFK防止", "잠수 방지", "防挂机", "Anti-AFK", "Anti-AFK", "Анти-AFK", "Anti-AFK", "Chống AFK" },
+		{ "Stop", "หยุด", "停止", "정지", "停止", "Detener", "Parar", "Стоп", "Berhenti", "Dừng" },
+		{ "Save Song", "บันทึกเพลง", "曲を保存", "곡 저장", "保存歌曲", "Guardar canción", "Salvar música", "Сохранить песню", "Simpan Lagu", "Lưu bài hát" },
+		{ "Play Current", "เล่นเพลงนี้", "再生", "재생", "播放当前", "Reproducir", "Reproduzir", "Играть", "Putar", "Phát" },
+		{ "Rejoin", "เข้าเซิร์ฟเดิม", "再参加", "재접속", "重新加入", "Reentrar", "Reentrar", "Перезайти", "Gabung Ulang", "Vào lại" },
+		{ "Server Hop", "ย้ายเซิร์ฟ", "サーバー移動", "서버 이동", "切换服务器", "Cambiar servidor", "Trocar servidor", "Смена сервера", "Pindah Server", "Đổi server" },
+		{ "UI Scale", "ขนาด UI", "UIスケール", "UI 크기", "UI缩放", "Escala de UI", "Escala da UI", "Масштаб UI", "Skala UI", "Tỉ lệ UI" },
+		{ "Font Size", "ขนาดตัวอักษร", "文字サイズ", "글꼴 크기", "字体大小", "Tamaño de fuente", "Tamanho da fonte", "Размер шрифта", "Ukuran Font", "Cỡ chữ" },
+		{ "Status", "สถานะ", "状態", "상태", "状态", "Estado", "Status", "Статус", "Status", "Trạng thái" },
+		{ "ON", "เปิด", "オン", "켜짐", "开", "ON", "ON", "ВКЛ", "ON", "BẬT" },
+		{ "OFF", "ปิด", "オフ", "꺼짐", "关", "OFF", "OFF", "ВЫКЛ", "OFF", "TẮT" },
+		{ "Language", "ภาษา", "言語", "언어", "语言", "Idioma", "Idioma", "Язык", "Bahasa", "Ngôn ngữ" },
+		{ "UI Style", "สไตล์ UI", "UIスタイル", "UI 스타일", "界面风格", "Estilo de UI", "Estilo da UI", "Стиль UI", "Gaya UI", "Kiểu UI" },
+		{ "Button Outline", "สีรอบปุ่ม", "ボタン枠", "버튼 테두리", "按钮边框", "Borde de botón", "Borda do botão", "Обводка кнопок", "Garis Tombol", "Viền nút" },
+		{ "Click Sound Pack", "ชุดเสียงคลิก", "クリック音", "클릭 사운드", "点击音效", "Sonido de clic", "Som de clique", "Звук клика", "Suara Klik", "Âm thanh click" },
+	}
+	local Dict, Rev = {}, {}
+	for li = 1, #Langs do Dict[li] = {} end
+	for _, row in ipairs(T) do
+		for li = 1, #Langs do
+			Dict[li][row[1]] = row[li]
+			Rev[row[li]] = row[1]
+		end
+	end
+
+	local function Tr(text, li)
+		local left, right = text:match("^(.-): (.*)$")
+		local en = Rev[left or text]
+		if not en then return text end
+		local out = Dict[li][en]
+		return right and (out .. ": " .. right) or out
+	end
+
+	local function ApplyLanguage()
+		local li = Settings.Language
+		for _, o in ipairs(Gui:GetDescendants()) do
+			if o:IsA("TextLabel") or o:IsA("TextButton") then
+				local new = Tr(o.Text, li)
+				if new ~= o.Text then o.Text = new end
+			end
+		end
+	end
+
+	AddLabel(SettingsPage, "Language")
+	local LangBtn
+	LangBtn = AddButton(SettingsPage, "Language: " .. Langs[Settings.Language], function()
+		Settings.Language = Settings.Language % #Langs + 1
+		LangBtn.Text = "Language: " .. Langs[Settings.Language]
+		ApplyLanguage()
+		SaveSettingsToDisk()
+	end)
+
+	local UIStyles = {
+		{ Name = "Doom Green",     theme = RGB(40, 255, 100),  aura = RGB(0, 200, 70),   main = RGB(9, 14, 11),  side = RGB(6, 10, 8),   card = RGB(16, 24, 18), font = Enum.Font.GothamBold,   radius = 6,  stroke = 1.8 },
+		{ Name = "Nexus Purple",   theme = RGB(155, 95, 255),  aura = RGB(120, 50, 230), main = RGB(10, 10, 20), side = RGB(7, 7, 15),   card = RGB(18, 17, 32), font = Enum.Font.GothamMedium, radius = 12, stroke = 1.2 },
+		{ Name = "Ascend Teal",    theme = RGB(0, 230, 200),   aura = RGB(0, 190, 170),  main = RGB(6, 16, 20),  side = RGB(4, 12, 16),  card = RGB(10, 26, 32), font = Enum.Font.Jura,         radius = 10, stroke = 1.5 },
+		{ Name = "Executive Gold", theme = RGB(255, 190, 40),  aura = RGB(200, 150, 20), main = RGB(14, 14, 18), side = RGB(10, 10, 13), card = RGB(24, 24, 30), font = Enum.Font.Montserrat,   radius = 14, stroke = 1.0 },
+		{ Name = "Terminal",       theme = RGB(60, 255, 170),  aura = RGB(0, 200, 120),  main = RGB(5, 12, 10),  side = RGB(3, 9, 8),    card = RGB(8, 20, 16),  font = Enum.Font.Code,         radius = 3,  stroke = 1.0 },
+	}
+	if not UIStyles[Settings.UIStyle] then Settings.UIStyle = 0 end
+
+	local CurrentCard = RGB(25, 25, 33)
+	local function IsCard(c)
+		return c == CurrentCard or c == RGB(25, 25, 33) or c == RGB(22, 22, 30) or c == RGB(22, 22, 28)
+	end
+
+	local function ApplyUIStyle(i, keepTheme)
+		local S = UIStyles[i]
+		if not S then return end
+		Main.BackgroundColor3 = S.main
+		Sidebar.BackgroundColor3 = S.side
+		Settings.FontType = S.font
+		for _, O in ipairs(TextObjects) do if O and O.Parent then O.Font = S.font end end
+		AuraColor = S.aura
+		AuraCyber = false
+		CurrentCard = S.card
+		MainStroke.Thickness = S.stroke + 1
+		for _, o in ipairs(Main:GetDescendants()) do
+			if o:IsA("UICorner") then
+				if o.CornerRadius.Scale < 1 then o.CornerRadius = UDim.new(0, S.radius) end
+			elseif o:IsA("UIStroke") then
+				if o.Parent ~= Main and o.Color ~= Color3.new(0, 0, 0) then o.Thickness = S.stroke end
+			elseif o:IsA("GuiObject") and IsCard(o.BackgroundColor3) then
+				o.BackgroundColor3 = S.card
+			end
+		end
+		if not keepTheme then
+			ThemeMode = nil
+			SetTheme(S.theme)
+		end
+	end
+
+	AddLabel(SettingsPage, "UI Style")
+	local StyleBtn
+	StyleBtn = AddButton(SettingsPage, "UI Style: " .. (UIStyles[Settings.UIStyle] and UIStyles[Settings.UIStyle].Name or "Default"), function()
+		Settings.UIStyle = Settings.UIStyle % #UIStyles + 1
+		ApplyUIStyle(Settings.UIStyle)
+		StyleBtn.Text = "UI Style: " .. UIStyles[Settings.UIStyle].Name
+		SaveSettingsToDisk()
+	end)
+
+	local Outlines = {
+		{ "Theme" },
+		{ "Rainbow" },
+		{ "Neon Pink", RGB(255, 60, 170) },
+		{ "Lime", RGB(120, 255, 60) },
+		{ "Orange", RGB(255, 140, 30) },
+		{ "Ice", RGB(160, 230, 255) },
+		{ "White", RGB(255, 255, 255) },
+	}
+	if not Outlines[Settings.OutlineMode] then Settings.OutlineMode = 1 end
+	local OutlineStrokes = {}
+
+	local function CollectOutlines()
+		table.clear(OutlineStrokes)
+		for _, o in ipairs(Main:GetDescendants()) do
+			if o:IsA("UIStroke") and o.Parent ~= Main and o.Color ~= Color3.new(0, 0, 0) then
+				local p = o.Parent
+				if p:IsA("GuiButton") or p:IsA("TextBox") or p:IsA("TextLabel") or p:IsA("Frame") then
+					o.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+					table.insert(OutlineStrokes, o)
+				end
+			end
+		end
+	end
+
+	local function ApplyOutlineTheme()
+		for _, s in ipairs(OutlineStrokes) do
+			if s.Parent then s.Color = Settings.ThemeColor end
+		end
+	end
+
+	TrackConn(RunService.Heartbeat:Connect(function()
+		if not HubAlive then return end
+		local mode = Outlines[Settings.OutlineMode]
+		if not mode or mode[1] == "Theme" then return end
+		if mode[1] == "Rainbow" then
+			local t = tick() * 0.25
+			for i, s in ipairs(OutlineStrokes) do
+				if s.Parent then s.Color = Color3.fromHSV((t + i * 0.035) % 1, 0.85, 1) end
+			end
+		else
+			for _, s in ipairs(OutlineStrokes) do
+				if s.Parent then s.Color = mode[2] end
+			end
+		end
+	end))
+
+	local OutlineBtn
+	OutlineBtn = AddButton(SettingsPage, "Button Outline: " .. Outlines[Settings.OutlineMode][1], function()
+		Settings.OutlineMode = Settings.OutlineMode % #Outlines + 1
+		OutlineBtn.Text = "Button Outline: " .. Outlines[Settings.OutlineMode][1]
+		CollectOutlines()
+		if Outlines[Settings.OutlineMode][1] == "Theme" then ApplyOutlineTheme() end
+		SaveSettingsToDisk()
+	end)
+
+	local SoundBtn
+	local lastPack = Settings.SoundPack
+	SoundBtn = AddButton(SettingsPage, "Click Sound Pack: " .. ClickPacks[Settings.SoundPack][1], function()
+		repeat
+			Settings.SoundPack = Settings.SoundPack % #ClickPacks + 1
+		until #ClickPacks[Settings.SoundPack][2] > 0
+		lastPack = Settings.SoundPack
+		SoundBtn.Text = "Click Sound Pack: " .. ClickPacks[Settings.SoundPack][1]
+		PlayClick()
+		SaveSettingsToDisk()
+	end)
+
+	if UIStyles[Settings.UIStyle] then ApplyUIStyle(Settings.UIStyle, true) end
+	CollectOutlines()
+
+	task.spawn(function()
+		while HubAlive and Gui.Parent do
+			CollectOutlines()
+			if Outlines[Settings.OutlineMode][1] == "Theme" then ApplyOutlineTheme() end
+			local S = UIStyles[Settings.UIStyle]
+			if S then
+				for _, o in ipairs(Main:GetDescendants()) do
+					if o:IsA("GuiObject") and o.BackgroundColor3 == RGB(25, 25, 33) then
+						o.BackgroundColor3 = S.card
+					end
+				end
+			end
+			if lastPack ~= Settings.SoundPack then
+				lastPack = Settings.SoundPack
+				SoundBtn.Text = "Click Sound Pack: " .. ClickPacks[Settings.SoundPack][1]
+			end
+			task.wait(1)
+		end
+	end)
+
+	task.spawn(function()
+		while HubAlive and Gui.Parent do
+			ApplyLanguage()
+			task.wait(0.5)
+		end
+	end)
+end
+
+--========================================================--
+-- ABOUT PAGE
+--========================================================--
+
+local About = Pages["About"]
+AddLabel(About, "❄ WINTER HUB V13")
+local AboutText = Instance.new("TextLabel")
+AboutText.Size = UDim2.new(0.97, 0, 0, 190)
+AboutText.BackgroundColor3 = RGB(20, 20, 26)
+AboutText.BackgroundTransparency = 0.15
+AboutText.Text = "WINTER HUB V13\n\nMobile Friendly UI + FPS/Ping + Notifs\nAuto Collect + Config Manager + Extras\n10 Languages + UI Styles + Mobile Fly\n\nDevelopers:\nIQ Master of goon\nWinter Super 67"
+AboutText.TextColor3 = Settings.TextColor
+AboutText.Font = Settings.FontType
+AboutText.TextSize = 15
+AboutText.ZIndex = 7
+AboutText.Parent = About
+Instance.new("UICorner", AboutText).CornerRadius = UDim.new(0, 7)
+local AboutStroke = Instance.new("UIStroke") AboutStroke.Thickness = 1.5; AboutStroke.Color = Settings.ThemeColor; AboutStroke.Parent = AboutText; RegisterText(AboutText); RegisterStroke(AboutStroke)
+
+--========================================================--
+-- MOBILE FLY SUPPORT (XDXD: LinearVelocity + AlignOrientation)
+--========================================================--
+
+local FX = { Up = false, Down = false, NoclipWasOn = false }
+local ROT_SPEED_FACTOR = 20
+
+task.spawn(function()
+	local ok, mod = pcall(function()
+		return require(LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("PlayerModule"))
+	end)
+	if ok and mod then
+		local ok2, controls = pcall(function() return mod:GetControls() end)
+		if ok2 then FX.Controls = controls end
+	end
+end)
+
+local function DestroyFly()
+	if FX.LV then FX.LV:Destroy() FX.LV = nil end
+	if FX.AO then FX.AO:Destroy() FX.AO = nil end
+	if FX.Att then FX.Att:Destroy() FX.Att = nil end
+end
+
+local FlyPad = Instance.new("Frame")
+FlyPad.Name = "FlyPad"
+FlyPad.Size = UDim2.fromOffset(56, 120)
+FlyPad.Position = UDim2.new(1, -76, 0.5, -60)
+FlyPad.BackgroundTransparency = 1
+FlyPad.Visible = false
+FlyPad.ZIndex = 50
+FlyPad.Parent = Gui
+
+do
+	local function PadButton(text, y, key)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.fromOffset(56, 56)
+		b.Position = UDim2.fromOffset(0, y)
+		b.Text = text
+		b.Parent = FlyPad
+		StyleDynamicButton(b)
+		b.ZIndex = 51
+		RegisterText(b)
+		b.InputBegan:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then FX[key] = true end
+		end)
+		b.InputEnded:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then FX[key] = false end
+		end)
+	end
+	PadButton("▲", 0, "Up")
+	PadButton("▼", 64, "Down")
+end
+
+--========================================================--
+-- RUNTIME LOOPS
+--========================================================--
+
+local AnimFlyBV, AnimFlyBG
+local animFlyAngle = 0
+local autoJumpDebounce = false
+
+TrackConn(RunService.RenderStepped:Connect(function(dt)
+	if not HubAlive then return end
+	local t = os.clock()
+	logo.Rotation = (t * 90) % 360
+	ringGrad.Rotation = (t * 240) % 360
+
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+
+	if char and hum then
+		if State.WalkSpeedOn then hum.WalkSpeed = Settings.WalkSpeed end
+		if State.JumpPowerOn then hum.UseJumpPower = true hum.JumpPower = Settings.JumpPower end
+		if State.InfiniteHP then hum.Health = hum.MaxHealth end
+
+		if State.AutoJump and root and not autoJumpDebounce then
+			local state = hum:GetState()
+			if state == Enum.HumanoidStateType.Running or state == Enum.HumanoidStateType.RunningNoPhysics then
+				local moveDir = hum.MoveDirection
+				if moveDir.Magnitude > 0 then
+					local params = RaycastParams.new()
+					params.FilterType = Enum.RaycastFilterType.Exclude
+					params.FilterDescendantsInstances = {char}
+					local ray = workspace:Raycast(root.Position, moveDir * 3, params)
+					if ray then
+						autoJumpDebounce = true
+						hum:ChangeState(Enum.HumanoidStateType.Jumping)
+						task.delay(0.4, function() autoJumpDebounce = false end)
+					end
+				end
+			end
+		end
+	end
+
+	if char and State.Noclip then
+		FX.NoclipWasOn = true
+		for _, obj in ipairs(char:GetDescendants()) do
+			if obj:IsA("BasePart") then obj.CanCollide = false end
+		end
+	elseif char and FX.NoclipWasOn then
+		FX.NoclipWasOn = false
+		for _, obj in ipairs(char:GetDescendants()) do
+			if obj:IsA("BasePart") then obj.CanCollide = true end
+		end
+	end
+
+	if root and State.SpinBot then
+		root.CFrame = root.CFrame * CFrame.Angles(0, math.rad(Settings.SpinSpeed), 0)
+	end
+
+	FlyPad.Visible = State.Fly
+	local anyFlight = State.Fly or State.AnimatedFly or AutoCollectState.Enabled
+
+	if State.Fly and root and hum then
+		local cam = workspace.CurrentCamera
+		if cam then
+			if not FX.LV or FX.LV.Parent ~= root then
+				DestroyFly()
+				FX.Att = Instance.new("Attachment")
+				FX.Att.Parent = root
+				FX.LV = Instance.new("LinearVelocity")
+				FX.LV.MaxForce = math.huge
+				FX.LV.VectorVelocity = Vector3.zero
+				FX.LV.Attachment0 = FX.Att
+				FX.LV.RelativeTo = Enum.ActuatorRelativeTo.World
+				FX.LV.Parent = root
+				FX.AO = Instance.new("AlignOrientation")
+				FX.AO.MaxTorque = math.huge
+				FX.AO.Responsiveness = 200
+				FX.AO.RigidityEnabled = false
+				FX.AO.Mode = Enum.OrientationAlignmentMode.OneAttachment
+				FX.AO.Attachment0 = FX.Att
+				FX.AO.CFrame = root.CFrame
+				FX.AO.Parent = root
+			end
+			hum.PlatformStand = true
+
+			local dir = Vector3.zero
+			if FX.Controls then
+				local mv = FX.Controls:GetMoveVector()
+				dir = (cam.CFrame.LookVector * -mv.Z) + (cam.CFrame.RightVector * mv.X)
+			end
+			if FX.Up or UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
+			if FX.Down or UIS:IsKeyDown(Enum.KeyCode.LeftShift) then dir -= Vector3.yAxis end
+
+			FX.LV.VectorVelocity = dir.Magnitude > 0 and dir.Unit * Settings.FlySpeed or Vector3.zero
+			local alpha = 1 - math.exp(-ROT_SPEED_FACTOR * dt)
+			FX.AO.CFrame = FX.AO.CFrame:Lerp(cam.CFrame, alpha)
+		end
+	else
+		DestroyFly()
+	end
+
+	if State.AnimatedFly and root and hum then
+		hum.PlatformStand = true
+		if not AnimFlyBV then
+			AnimFlyBV = Instance.new("BodyVelocity")
+			AnimFlyBV.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+			AnimFlyBV.Velocity = Vector3.zero
+			AnimFlyBV.Parent = root
+		end
+		if not AnimFlyBG then
+			AnimFlyBG = Instance.new("BodyGyro")
+			AnimFlyBG.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+			AnimFlyBG.P = 3000
+			AnimFlyBG.Parent = root
+		end
+		local cam = workspace.CurrentCamera
+		if cam then
+			local dir = hum.MoveDirection
+			if dir.Magnitude > 0 then
+				animFlyAngle += (dt or 0.016) * 8
+				dir = dir.Unit * Settings.FlySpeed
+			else
+				animFlyAngle += (dt or 0.016) * 2
+				dir = Vector3.zero
+			end
+			if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis * Settings.FlySpeed end
+			if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.yAxis * Settings.FlySpeed end
+			AnimFlyBV.Velocity = dir
+			AnimFlyBG.CFrame = cam.CFrame * CFrame.Angles(math.rad(math.sin(animFlyAngle) * 15), 0, math.rad(math.cos(animFlyAngle) * 25))
+		end
+	else
+		if AnimFlyBV then AnimFlyBV:Destroy() AnimFlyBV = nil end
+		if AnimFlyBG then AnimFlyBG:Destroy() AnimFlyBG = nil end
+	end
+
+	if not anyFlight and hum and hum.PlatformStand then
+		hum.PlatformStand = false
+	end
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character then
+			local pRoot = plr.Character:FindFirstChild("HumanoidRootPart")
+			if pRoot and State.Hitbox then
+				pRoot.Size = Vector3.new(Settings.HitboxSize, Settings.HitboxSize, Settings.HitboxSize)
+				pRoot.Transparency = State.ShowHitbox and 0.5 or 1
+			end
+			local esp = plr.Character:FindFirstChild("WinterESP")
+			if State.ESP then
+				if not esp then
+					local h = Instance.new("Highlight")
+					h.Name = "WinterESP"
+					h.FillColor = Settings.ThemeColor
+					h.OutlineColor = Settings.TextColor
+					h.FillTransparency = 0.5
+					h.Parent = plr.Character
+				else
+					esp.FillColor = Settings.ThemeColor
+				end
+			elseif esp then
+				esp:Destroy()
+			end
+		end
+	end
+
+	if State.TargetLock and SelectedPlayer ~= "" then
+		local target = FindPlayerSmart(SelectedPlayer)
+		local tRoot = target and target.Character and target.Character:FindFirstChild("HumanoidRootPart")
+		local cam = workspace.CurrentCamera
+		if tRoot and cam then
+			cam.CFrame = CFrame.lookAt(cam.CFrame.Position, tRoot.Position)
+		end
+	end
+end))
+
+TrackConn(RunService.Heartbeat:Connect(function()
+	if not HubAlive or not State.AntiFling then return end
+	if LocalPlayer.Character then
+		local root = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if root and (root.Velocity.Magnitude > 300 or root.RotVelocity.Magnitude > 300) then
+			root.Velocity = Vector3.zero
+			root.RotVelocity = Vector3.zero
+		end
+	end
+end))
+
+TrackConn(UIS.JumpRequest:Connect(function()
+	if not HubAlive or not State.InfiniteJump then return end
+	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+	if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+end))
+
+TrackConn(UIS.InputBegan:Connect(function(Input, GameProcessed)
+	if not HubAlive or GameProcessed or not State.ClickTP then return end
+	if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
+		local mouse = LocalPlayer:GetMouse()
+		local char = LocalPlayer.Character
+		if mouse.Hit and char then
+			char:MoveTo(mouse.Hit.Position + Vector3.new(0, 3, 0))
+		end
+	end
+end))
+
+TrackConn(LocalPlayer.Idled:Connect(function()
+	if HubAlive and State.AntiAFK then
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.new())
+		end)
+	end
+end))
+
+--========================================================--
+-- OPEN / CLOSE & INIT
+--========================================================--
+
+OpenButton.MouseButton1Click:Connect(function()
+	PlayClick()
+	State.UI = not State.UI
+	Main.Visible = State.UI
+	if not State.UI then
+		QuickMenu.Visible = false
+		FlashbackUI.Visible = false
+		FlyPad.Visible = false
+		ConfirmDestroyFrame.Visible = false
+		local pop = Gui:FindFirstChild("ProfilePopup")
+		if pop then pop.Visible = false end
+	end
+end)
+
+SwitchPage("Normal")
+Notify("WINTER HUB V13 Loaded!")
+print("WINTER HUB V13 (Merged All + AutoSave + CRT Glitch + AutoCollect + Config + Extras + 10 Langs + Mobile Fly) Loaded!")
